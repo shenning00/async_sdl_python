@@ -39,7 +39,6 @@ def reset_logger() -> Generator[None, None, None]:
         LogCategory.SYSTEM: True,
         LogCategory.APPLICATION: True,
     }
-    SdlLogger._min_level = logging.DEBUG
     SdlLogger._logger.setLevel(logging.DEBUG)
 
     # Clear any environment variables
@@ -62,7 +61,6 @@ def reset_logger() -> Generator[None, None, None]:
         LogCategory.SYSTEM: True,
         LogCategory.APPLICATION: True,
     }
-    SdlLogger._min_level = logging.DEBUG
     SdlLogger._logger.setLevel(logging.DEBUG)
 
     # Restore environment variables, removing any that the test set
@@ -132,7 +130,7 @@ class TestSdlLoggerConfiguration:
         """Test configuring log level to INFO."""
         SdlLogger.configure(level="INFO")
 
-        assert SdlLogger._min_level == logging.INFO
+        assert SdlLogger._logger.level == logging.INFO
         assert SdlLogger._logger.level == logging.INFO
         assert SdlLogger._configured is True
 
@@ -140,30 +138,30 @@ class TestSdlLoggerConfiguration:
         """Test configuring log level to WARNING."""
         SdlLogger.configure(level="WARNING")
 
-        assert SdlLogger._min_level == logging.WARNING
+        assert SdlLogger._logger.level == logging.WARNING
         assert SdlLogger._logger.level == logging.WARNING
 
     def test_configure_log_level_error(self, reset_logger: None) -> None:
         """Test configuring log level to ERROR."""
         SdlLogger.configure(level="ERROR")
 
-        assert SdlLogger._min_level == logging.ERROR
+        assert SdlLogger._logger.level == logging.ERROR
         assert SdlLogger._logger.level == logging.ERROR
 
     def test_configure_log_level_critical(self, reset_logger: None) -> None:
         """Test configuring log level to CRITICAL."""
         SdlLogger.configure(level="CRITICAL")
 
-        assert SdlLogger._min_level == logging.CRITICAL
+        assert SdlLogger._logger.level == logging.CRITICAL
         assert SdlLogger._logger.level == logging.CRITICAL
 
     def test_configure_log_level_case_insensitive(self, reset_logger: None) -> None:
         """Test that log level configuration is case-insensitive."""
         SdlLogger.configure(level="info")
-        assert SdlLogger._min_level == logging.INFO
+        assert SdlLogger._logger.level == logging.INFO
 
         SdlLogger.configure(level="WaRnInG")
-        assert SdlLogger._min_level == logging.WARNING
+        assert SdlLogger._logger.level == logging.WARNING
 
     def test_configure_invalid_log_level(
         self, reset_logger: None, caplog: pytest.LogCaptureFixture
@@ -174,7 +172,7 @@ class TestSdlLoggerConfiguration:
 
         assert "Invalid log level: INVALID_LEVEL" in caplog.text
         # Should keep previous level
-        assert SdlLogger._min_level == logging.DEBUG
+        assert SdlLogger._logger.level == logging.DEBUG
 
     def test_configure_disable_category(self, reset_logger: None) -> None:
         """Test disabling a specific log category."""
@@ -218,14 +216,14 @@ class TestSdlLoggerConfiguration:
         )
 
         # Verify they changed
-        assert SdlLogger._min_level == logging.ERROR
+        assert SdlLogger._logger.level == logging.ERROR
         assert SdlLogger._enabled_categories[LogCategory.SIGNALS] is False
 
         # Reset to defaults
         SdlLogger.configure(reset=True)
 
         # Verify defaults restored
-        assert SdlLogger._min_level == logging.DEBUG
+        assert SdlLogger._logger.level == logging.DEBUG
         assert SdlLogger._logger.level == logging.DEBUG
         assert all(enabled for enabled in SdlLogger._enabled_categories.values())
 
@@ -233,12 +231,12 @@ class TestSdlLoggerConfiguration:
         """Test reset=True followed by new settings."""
         # Set initial non-default state
         SdlLogger.configure(level="ERROR")
-        assert SdlLogger._min_level == logging.ERROR
+        assert SdlLogger._logger.level == logging.ERROR
 
         # Reset and apply new settings
         SdlLogger.configure(reset=True, level="WARNING")
 
-        assert SdlLogger._min_level == logging.WARNING
+        assert SdlLogger._logger.level == logging.WARNING
 
     def test_configure_env_log_level(self, reset_logger: None) -> None:
         """Test configuration from SDL_LOG_LEVEL environment variable."""
@@ -246,7 +244,7 @@ class TestSdlLoggerConfiguration:
 
         SdlLogger.configure()
 
-        assert SdlLogger._min_level == logging.WARNING
+        assert SdlLogger._logger.level == logging.WARNING
 
     def test_configure_env_categories(self, reset_logger: None) -> None:
         """Test configuration from SDL_LOG_CATEGORIES environment variable."""
@@ -273,20 +271,24 @@ class TestSdlLoggerConfiguration:
         assert SdlLogger._enabled_categories[LogCategory.PROCESSES] is True
         assert SdlLogger._enabled_categories[LogCategory.TIMERS] is False
 
-    def test_configure_env_overrides_api_level(self, reset_logger: None) -> None:
-        """Test that environment variables override API level parameter.
-
-        Note: The implementation gives env variables priority over direct
-        API parameters for level. This is by design - env variables are
-        checked and override the level parameter if present.
-        """
+    def test_configure_level_overrides_env(self, reset_logger: None) -> None:
+        """Test that the environment is only a default for the level."""
         os.environ["SDL_LOG_LEVEL"] = "WARNING"
 
-        # Even though we pass ERROR, env var takes precedence
         SdlLogger.configure(level="ERROR")
+        assert SdlLogger._logger.level == logging.ERROR
 
-        # Environment variable should win
-        assert SdlLogger._min_level == logging.WARNING
+        # Later calls must not bring the environment's level back
+        SdlLogger.configure(categories={"signals": False})
+        assert SdlLogger._logger.level == logging.ERROR
+
+    def test_reset_reads_env_again(self, reset_logger: None) -> None:
+        """Test that a reset returns to the defaults from the environment."""
+        SdlLogger.configure(level="ERROR")
+        os.environ["SDL_LOG_LEVEL"] = "WARNING"
+
+        SdlLogger.configure(reset=True)
+        assert SdlLogger._logger.level == logging.WARNING
 
     def test_configure_env_categories_ignored_if_api_provided(
         self, reset_logger: None

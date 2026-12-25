@@ -32,7 +32,7 @@ Example:
 
             async def stopping_handler(self, signal):
                 # Clean up resources
-                self.stop_process()
+                self.terminate()
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ class SdlStoppingSignal(SdlSignal):
 
     The SdlStoppingSignal is sent to a process when stop() is called,
     allowing the process to perform cleanup before terminating. The handler
-    should call stop_process() to complete the shutdown.
+    should call terminate() to complete the shutdown.
 
     Example:
         >>> def _init_state_machine(self):
@@ -81,7 +81,7 @@ class SdlStoppingSignal(SdlSignal):
         ...     # Clean up resources
         ...     if hasattr(self, 'connection'):
         ...         self.connection.close()
-        ...     self.stop_process()
+        ...     self.terminate()
     """
 
     def __str__(self) -> str:

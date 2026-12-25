@@ -21,6 +21,14 @@ H = TypeVar("H", bound=Callable[..., Coroutine[Any, Any, None]])
 TRANSITIONS_ATTR = "_sdl_transitions"
 
 
+def _check_state(state: SdlState) -> None:
+    if state is None:
+        raise ValidationError("state", "State cannot be None")
+
+    if not isinstance(state, SdlState):
+        raise ValidationError("state", f"Expected SdlState, got {type(state).__name__}")
+
+
 def on(state: SdlState, signal: type[SdlSignal]) -> Callable[[H], H]:
     """Mark a process method as the handler for a signal in a state.
 
@@ -42,8 +50,10 @@ def on(state: SdlState, signal: type[SdlSignal]) -> Callable[[H], H]:
         ...     @on(start, SdlStartSignal)
         ...     async def begin(self, signal): ...
     """
-    # Reuse the state machine's own argument checks
-    SdlStateMachine().state(state).event(signal)
+    # Reuse the state machine's own argument checks. The state may not have its
+    # name yet, because classes name their attributes after the class body runs
+    _check_state(state)
+    SdlStateMachine().event(signal)
 
     def decorate(method: H) -> H:
         transitions = getattr(method, TRANSITIONS_ATTR, ())
@@ -92,13 +102,7 @@ class SdlStateMachine:
         Raises:
             ValidationError: If state is None or invalid type
         """
-        if state is None:
-            raise ValidationError("state", "State cannot be None")
-
-        if not isinstance(state, SdlState):
-            raise ValidationError(
-                "state", f"Expected SdlState, got {type(state).__name__}"
-            )
+        _check_state(state)
 
         self._state = state
         self._states[state] = None

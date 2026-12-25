@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import inspect
 from collections.abc import Callable, Coroutine
+from datetime import datetime, timedelta
 from time import time
 from typing import Any, TypeVar
 
@@ -27,6 +28,7 @@ from pysdl.system_signals import (
 from pysdl.timer import SdlTimer
 
 T = TypeVar("T", bound="SdlProcess")
+TimerT = TypeVar("TimerT", bound=SdlTimer)
 
 
 class SdlProcess:
@@ -53,7 +55,8 @@ class SdlProcess:
         cls: type[T],
         parent_pid: str | None,
         config_data: Any | None = None,
-        system: SdlSystem | None = None,
+        *,
+        system: SdlSystem,
     ) -> T:
         """Create and register a process with a system.
 
@@ -81,7 +84,8 @@ class SdlProcess:
         self,
         parent_pid: str | None,
         config_data: Any | None = None,
-        system: SdlSystem | None = None,
+        *,
+        system: SdlSystem,
     ) -> None:
         """Initialize a process.
 
@@ -115,7 +119,7 @@ class SdlProcess:
         if isinstance(self, SdlSingletonProcess):
             pass
         else:
-            self.__class__.incr_instance()
+            self.__class__._incr_instance()
 
         self._instance: int = self._instance_count
         self._pid: str = f"{self.name()}({self.id()}.{self.instance()})"
@@ -155,7 +159,7 @@ class SdlProcess:
         return class_id
 
     @classmethod
-    def incr_instance(cls) -> int | None:
+    def _incr_instance(cls) -> int | None:
         cls._instance_count += 1
         return cls._id
 
@@ -177,13 +181,15 @@ class SdlProcess:
             state: The new state to transition to
 
         Raises:
-            ValidationError: If state is None or invalid
+            ValidationError: If state is None, invalid, or has no name
         """
         if state is None:
             raise ValidationError("state", "Cannot transition to None state")
 
         if not isinstance(state, SdlState):
             raise ValidationError("state", f"Invalid state type: {type(state)}")
+
+        state.name()  # Raises if the state has no name
 
         if state != self._state:
             SdlLogger.state(self, self._state, state)
@@ -197,6 +203,28 @@ class SdlProcess:
                     SdlLogger.warning(
                         f"Failed to send saved signal {signal} in {self.pid()}: {e}"
                     )
+
+    async def spawn(self, process_type: type[T], config_data: Any | None = None) -> T:
+        """Create a child of this process in the same system.
+
+        Args:
+            process_type: The process class to create
+            config_data: Optional configuration data
+
+        Returns:
+            The created process. For a singleton that is already running, the
+            running instance, whose parent does not change
+
+        Raises:
+            ValidationError: If process_type is not a process class
+        """
+        if not (
+            isinstance(process_type, type) and issubclass(process_type, SdlProcess)
+        ):
+            raise ValidationError(
+                "process_type", "process_type must be a subclass of SdlProcess"
+            )
+        return await process_type.create(self.pid(), config_data, system=self._system)
 
     async def output(self, signal: SdlSignal, dst: str | SdlProcess) -> bool:
         """Send a signal to a destination process.
@@ -228,49 +256,59 @@ class SdlProcess:
         outgoing.set_src(self.pid())
         return await self._system.output(outgoing)
 
-    def start_timer(self, timer: SdlTimer, msec: int) -> None:
-        """Start a timer with relative time.
+    def start_timer(
+        self,
+        timer: TimerT | type[TimerT],
+        *,
+        delay: float | timedelta | None = None,
+        at: datetime | None = None,
+    ) -> TimerT:
+        """Start a timer, restarting it if it is already running.
+
+        Exactly one of delay and at must be given.
 
         Args:
-            timer: The timer to start
-            msec: Milliseconds from now when timer should expire
+            timer: The timer to start, or a timer class to create one from
+            delay: Time from now, in seconds or as a timedelta
+            at: Time at which the timer should expire. A datetime without a
+                timezone is in local time. The timer expires at once if it is past
+
+        Returns:
+            The started timer, which can be passed to stop_timer()
 
         Raises:
             ValidationError: If timer is invalid
-            TimerError: If msec is negative
+            TimerError: If delay is negative, or not exactly one time is given
         """
+        if isinstance(timer, type) and issubclass(timer, SdlTimer):
+            timer = timer.create()
+        self._check_timer(timer)
+        if (delay is None) == (at is None):
+            raise TimerError(str(timer), "Give exactly one of delay and at")
+
+        if at is not None:
+            self._start_timer_at(timer, at.timestamp() * 1000)
+            return timer
+
+        if isinstance(delay, timedelta):
+            delay = delay.total_seconds()
+        delay_msec = (delay or 0) * 1000
+        if delay_msec < 0:
+            raise TimerError(
+                str(timer), f"Timer duration cannot be negative: {delay_msec}ms"
+            )
+        self._start_timer_at(timer, time() * 1000 + delay_msec)
+        return timer
+
+    @staticmethod
+    def _check_timer(timer: SdlTimer) -> None:
         if not isinstance(timer, SdlTimer):
             raise ValidationError("timer", "timer must be an instance of SdlTimer")
 
-        if msec < 0:
-            raise TimerError(str(timer), f"Timer duration cannot be negative: {msec}ms")
-
+    def _start_timer_at(self, timer: SdlTimer, epoch_msec: float) -> None:
         timer.set_dst(self.pid())
         timer.set_src(self.pid())
-        abs_msec = int(round(time() * 1000)) + msec
-        timer.start(abs_msec)
-        self._system.start_timer(timer)
-
-    def start_timer_abs(self, timer: SdlTimer, sec: int) -> None:
-        """Start a timer with absolute time.
-
-        Args:
-            timer: The timer to start
-            sec: Absolute time in seconds since the epoch when timer should expire
-
-        Raises:
-            ValidationError: If timer is invalid
-            TimerError: If sec is invalid
-        """
-        if not isinstance(timer, SdlTimer):
-            raise ValidationError("timer", "timer must be an instance of SdlTimer")
-
-        if sec <= 0:
-            raise TimerError(str(timer), f"Timer absolute time must be positive: {sec}")
-
-        timer.set_dst(self.pid())
-        timer.set_src(self.pid())
-        timer.start(int(round(sec * 1000)))
+        timer._start(round(epoch_msec))
         self._system.start_timer(timer)
 
     def stop_timer(self, timer: SdlTimer) -> None:
@@ -282,8 +320,7 @@ class SdlProcess:
         Raises:
             ValidationError: If timer is invalid
         """
-        if not isinstance(timer, SdlTimer):
-            raise ValidationError("timer", "timer must be an instance of SdlTimer")
+        self._check_timer(timer)
 
         timer.set_dst(self.pid())
         timer.set_src(self.pid())
@@ -299,11 +336,15 @@ class SdlProcess:
 
         If the process has no handler for SdlStoppingSignal in any state, it is
         stopped when the signal is processed. Otherwise the handler is
-        responsible for calling stop_process().
+        responsible for calling terminate().
         """
         await self.output(SdlStoppingSignal.create(), self.pid())
 
-    def stop_process(self) -> None:
+    def terminate(self) -> None:
+        """Stop the process immediately and unregister it from its system.
+
+        Use stop() instead to let the process clean up first.
+        """
         SdlLogger.event("Stopped", self, self.pid(), self.pid())
         self._system.unregister(self)
 
@@ -373,7 +414,7 @@ class SdlProcess:
                 "Use @on or define _init_state_machine() in your SdlProcess"
             )
 
-    def lookup_transition(
+    def _lookup_transition(
         self, signal: SdlSignal | None
     ) -> Callable[..., Coroutine[Any, Any, None]] | None:
         """Lookup state transition handler for a signal.
@@ -404,7 +445,8 @@ class SdlProcess:
         ):
             return self._default_stop
 
-        if found is None:
+        # Every process gets a start signal, but not all of them need it
+        if found is None and not isinstance(signal, SdlStartSignal):
             SdlLogger.warning(
                 f"No handler for signal {signal.id()} ({signal.name()}) "
                 f"in state {self.current_state()} for process {self.pid()}"
@@ -413,10 +455,10 @@ class SdlProcess:
         return found
 
     async def _default_stop(self, _: SdlSignal) -> None:
-        self.stop_process()
+        self.terminate()
 
     # methods for sdl system to invoke
-    async def input(self, signal: SdlSignal) -> None:
+    async def _input(self, signal: SdlSignal) -> None:
         """Post a signal to the system queue.
 
         Args:
@@ -428,7 +470,7 @@ class SdlProcess:
         if not isinstance(signal, SdlSignal):
             raise ValidationError("signal", "signal must be an instance of SdlSignal")
 
-        await self._system.enqueue(signal)
+        await self._system._enqueue(signal)
 
     async def save_signal(self, signal: SdlSignal) -> None:
         self._save_signals.append(signal)
@@ -449,7 +491,8 @@ class SdlSingletonProcess(SdlProcess):
         cls: type[S],
         parent_pid: str | None,
         config_data: Any | None = None,
-        system: SdlSystem | None = None,
+        *,
+        system: SdlSystem,
     ) -> S:
         """Create and register a singleton process with a system.
 

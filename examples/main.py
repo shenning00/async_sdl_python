@@ -31,7 +31,7 @@ class PingPongProcess(SdlProcess):
     _count: int = 0
 
     def __init__(
-        self, parent_pid: Optional[str], config_data: Optional[Any] = None, system=None
+        self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system
     ) -> None:
         super().__init__(parent_pid, config_data, system=system)
         # Extract peer_pid from config_data if provided
@@ -71,7 +71,7 @@ class PingPongProcess(SdlProcess):
 
     async def wait_stopping(self, _: SdlSignal) -> None:
         """handle stopping signal"""
-        self.stop_process()
+        self.terminate()
 
     def _init_state_machine(self) -> None:
         """initialize state machine"""
@@ -89,7 +89,7 @@ class ProcessInit(SdlProcess):
     p2: PingPongProcess
 
     def __init__(
-        self, parent_pid: Optional[str], config_data: Optional[Any] = None, system=None
+        self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system
     ) -> None:
         super().__init__(parent_pid, config_data, system=system)
         self.wait = SdlState("wait")
@@ -97,13 +97,11 @@ class ProcessInit(SdlProcess):
 
     async def start_StartTransition(self, _: SdlSignal) -> None:
         """start pingpong processes, set timer, got to shutdown state"""
-        self.p1 = await PingPongProcess.create(self.pid(), None, system=self._system)
-        self.p2 = await PingPongProcess.create(
-            self.pid(), {"peer_pid": self.p1.pid()}, system=self._system
-        )
+        self.p1 = await self.spawn(PingPongProcess)
+        self.p2 = await self.spawn(PingPongProcess, {"peer_pid": self.p1.pid()})
 
         # start 5 second timer
-        self.start_timer(self.ShutdownTimer.create(), 5000)
+        self.start_timer(self.ShutdownTimer, delay=5)
         # got to state to wait for timer to expire
         await self.next_state(self.state_shutdown_timer)
 
@@ -124,6 +122,7 @@ class ProcessInit(SdlProcess):
 
 async def main() -> None:
     """create initial process and run system"""
+    SdlLogger.configure()  # show all log output
     system = SdlSystem()
     await ProcessInit.create(None, None, system=system)
     await system.run()

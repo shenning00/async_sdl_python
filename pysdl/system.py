@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import warnings
+import inspect
+from collections.abc import Callable
 from time import time
 from typing import TYPE_CHECKING
 
@@ -20,12 +21,16 @@ from .exceptions import (
     ValidationError,
 )
 from .logger import SdlLogger
+from .registry import SdlRegistry
 from .system_signals import SdlProcessNotExistSignal
 from .timer import SdlTimer
 
 if TYPE_CHECKING:
     from pysdl.process import SdlProcess
     from pysdl.signal import SdlSignal
+
+# Called with the process, the signal, and the exception its handler raised
+ErrorHook = Callable[["SdlProcess", "SdlSignal", Exception], object]
 
 
 class SdlSystem:
@@ -36,13 +41,24 @@ class SdlSystem:
     Attributes:
         proc_map: Registry mapping process IDs to SdlProcess instances.
         timer_map: Registry mapping process IDs to lists of active timers.
+        registry: Names for looking up this system's processes.
+        on_error: Called when a signal handler raises an exception.
         _queued_timers: Expired timers, by process ID, not yet handled.
         _queue: Asyncio queue for signal delivery (created lazily).
         _stop: Flag to stop the event loop.
     """
 
-    def __init__(self) -> None:
-        """Initialize a new independent SDL system instance."""
+    def __init__(self, *, on_error: ErrorHook | None = None) -> None:
+        """Initialize a new independent SDL system instance.
+
+        Args:
+            on_error: Function or coroutine function called with the process,
+                the signal, and the exception when a signal handler raises. The
+                error is logged first, and the system keeps running unless the
+                hook stops it.
+        """
+        self.registry = SdlRegistry()
+        self.on_error = on_error
         self.proc_map: dict[str, SdlProcess] = {}
         self.timer_map: dict[str, list[SdlTimer]] = {}
         self._queued_timers: dict[str, list[SdlTimer]] = {}
@@ -127,11 +143,11 @@ class SdlSystem:
 
         # cancel expiries that are queued but not handled yet
         for timer in self._queued_timers.pop(pid, []):
-            timer.cancel()
+            timer._cancelled = True
 
         return True
 
-    async def enqueue(self, signal: SdlSignal) -> None:
+    async def _enqueue(self, signal: SdlSignal) -> None:
         """Enqueue a signal for processing in this system instance.
 
         Args:
@@ -194,7 +210,7 @@ class SdlSystem:
         if dst in self.proc_map:
             process = self.proc_map[dst]
             try:
-                await process.input(signal)
+                await process._input(signal)
                 return True
             except Exception as e:
                 SdlLogger.warning(f"Failed to deliver signal {signal} to {dst}: {e}")
@@ -217,7 +233,7 @@ class SdlSystem:
 
                 try:
                     source_process = self.proc_map[src]
-                    await source_process.input(error_signal)
+                    await source_process._input(error_signal)
                     SdlLogger.signal("SdlProcessNotExist", error_signal, source_process)
                 except Exception as e:
                     SdlLogger.warning(
@@ -285,28 +301,10 @@ class SdlSystem:
 
         queued = self._remove_timer(self._queued_timers, pid, timer)
         if queued is not None:
-            queued.cancel()
+            queued._cancelled = True
 
         active = self._remove_timer(self.timer_map, pid, timer)
         return active is not None or queued is not None
-
-    def startTimer(self, timer: SdlTimer | None) -> None:
-        """Deprecated alias for start_timer()."""
-        warnings.warn(
-            "startTimer() is deprecated, use start_timer()",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.start_timer(timer)
-
-    def stopTimer(self, timer: SdlTimer | None) -> bool:
-        """Deprecated alias for stop_timer()."""
-        warnings.warn(
-            "stopTimer() is deprecated, use stop_timer()",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.stop_timer(timer)
 
     @staticmethod
     def _remove_timer(
@@ -326,7 +324,7 @@ class SdlSystem:
             del timers[pid]
         return removed
 
-    async def get_next_signal(self) -> SdlSignal:
+    async def _get_next_signal(self) -> SdlSignal:
         """Get the next signal from the queue for this system instance.
 
         Returns:
@@ -351,7 +349,7 @@ class SdlSystem:
             ValidationError: If signal validation fails
         """
         if isinstance(signal, SdlTimer):
-            if signal.cancelled():
+            if signal._cancelled:
                 return
             # Being handled now, so it can no longer be cancelled
             queued = self._queued_timers.get(signal.src() or "", [])
@@ -363,7 +361,7 @@ class SdlSystem:
             SdlLogger.warning(f"Signal destination process not found: {signal.dst()}")
             return
 
-        signal_handler = process.lookup_transition(signal)
+        signal_handler = process._lookup_transition(signal)
         if signal_handler is None:
             SdlLogger.signal("SdlSig-NA", signal, process)
             return
@@ -372,8 +370,23 @@ class SdlSystem:
         try:
             await signal_handler(signal)
         except Exception as e:
-            SdlLogger.warning(f"Error in signal handler for {signal} in {process}: {e}")
+            SdlLogger.error(
+                f"Error in signal handler for {signal} in {process}: {e}", e
+            )
             # Continue processing - don't crash the system
+            await self._call_error_hook(process, signal, e)
+
+    async def _call_error_hook(
+        self, process: SdlProcess, signal: SdlSignal, error: Exception
+    ) -> None:
+        if self.on_error is None:
+            return
+        try:
+            result = self.on_error(process, signal, error)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as e:
+            SdlLogger.error(f"Error in on_error hook: {e}", e)
 
     async def run(self) -> bool:
         """Main event loop for this SDL system instance.
@@ -394,7 +407,7 @@ class SdlSystem:
                 signal = None
                 try:
                     signal = await asyncio.wait_for(
-                        self.get_next_signal(), timeout=0.01
+                        self._get_next_signal(), timeout=0.01
                     )  # 10ms timeout
                 except asyncio.TimeoutError:
                     # No signal available, continue to timer check
@@ -410,7 +423,7 @@ class SdlSystem:
 
                 # Check for timer expiries
                 try:
-                    await self.expire(int(round(time() * 1000)))  # current time in ms
+                    await self._expire(int(round(time() * 1000)))  # current time in ms
                 except Exception as e:
                     SdlLogger.warning(f"Error processing timer expiration: {e}")
 
@@ -438,7 +451,7 @@ class SdlSystem:
         """Stop this SDL system instance."""
         self._stop = True
 
-    async def expire(self, msec: int) -> None:
+    async def _expire(self, msec: int) -> None:
         """Process timer expirations for this system instance.
 
         Checks all active timers and delivers expired timer signals.
@@ -455,8 +468,8 @@ class SdlSystem:
         for pid, timerList in self.timer_map.items():
             for timer in timerList:
                 try:
-                    timer.expire(msec)
-                    if timer.expired():
+                    timer._expire(msec)
+                    if timer._expired():
                         expired.append((pid, timer))
                 except Exception as e:
                     SdlLogger.warning(

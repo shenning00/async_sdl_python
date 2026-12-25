@@ -18,15 +18,19 @@ The PySDL framework includes a powerful and flexible logging system that allows 
 
 ### Default Configuration
 
-By default, PySDL logs everything at DEBUG level:
+Importing PySDL does not change your application's logging. Until you enable more, only warnings and errors are shown:
 
 ```python
 from pysdl.logger import SdlLogger
 
-# Default behavior - all logging enabled
-SdlLogger.info("System starting")
-SdlLogger.debug("Processing signals")
+SdlLogger.info("System starting")  # Not shown
+SdlLogger.configure()              # Enable everything, at DEBUG level
+SdlLogger.info("System starting")  # Shown
 ```
+
+Messages go to the `pysdl` logger of Python's `logging` module. If your application has set up handlers, PySDL uses those. Otherwise, `configure()` writes to stdout. If you use `logging.basicConfig()`, call it before `SdlLogger.configure()`, or messages will appear twice.
+
+Signal, state, and process events are logged at DEBUG level, so they need `level="DEBUG"`.
 
 ### Basic Configuration
 
@@ -162,7 +166,7 @@ export SDL_LOG_CATEGORIES=signals,states,processes
 export SDL_LOG_LEVEL=CRITICAL
 ```
 
-**Note**: Environment variables are automatically read on first logging call if `configure()` hasn't been called explicitly.
+**Note**: Environment variables are read once, on the first logging call or the first call to `configure()`. Arguments to `configure()` take precedence over them.
 
 ### 3. Checking If Logging Is Enabled
 

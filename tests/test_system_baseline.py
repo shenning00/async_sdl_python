@@ -121,7 +121,7 @@ class TestSystemBaseline:
         process = await BaselineTestProcess.create(None, system=sdl_system)
 
         # Drain the start signal that was automatically sent
-        _ = await sdl_system.get_next_signal()
+        _ = await sdl_system._get_next_signal()
 
         # Create and send signal
         signal = MessageSignal.create()
@@ -137,7 +137,7 @@ class TestSystemBaseline:
         assert not sdl_system._get_queue().empty()
 
         # Retrieve and verify signal
-        retrieved_signal = await sdl_system.get_next_signal()
+        retrieved_signal = await sdl_system._get_next_signal()
         assert retrieved_signal is signal
         assert retrieved_signal.dst() == process.pid()
 
@@ -164,7 +164,7 @@ class TestSystemBaseline:
         assert not sdl_system._get_queue().empty()
 
         # Retrieve error signal
-        error_signal = await sdl_system.get_next_signal()
+        error_signal = await sdl_system._get_next_signal()
         assert error_signal.dst() == source.pid()
 
     async def test_baseline_timer_management_in_global_system(self, sdl_system):
@@ -217,7 +217,7 @@ class TestSystemBaseline:
         """Verify timer expiration generates signals in system queue.
 
         This tests that:
-        - system.expire() processes expired timers
+        - system._expire() processes expired timers
         - Expired timers generate signals
         - Expired timers are removed from timer_map
         - Non-expired timers remain in timer_map
@@ -225,13 +225,13 @@ class TestSystemBaseline:
         process = await BaselineTestProcess.create(None, system=sdl_system)
 
         # Drain the start signal
-        _ = await sdl_system.get_next_signal()
+        _ = await sdl_system._get_next_signal()
 
         # Create timer that will expire
         timer1 = TimeoutTimer.create()
         timer1.set_src(process.pid())
         timer1.set_dst(process.pid())
-        timer1.start(100)  # Expires at 100ms
+        timer1._start(100)  # Expires at 100ms
         sdl_system.start_timer(timer1)
 
         # Create timer that won't expire
@@ -239,14 +239,14 @@ class TestSystemBaseline:
         timer2.set_src(process.pid())
         timer2.set_dst(process.pid())
         timer2.set_appcorr(1)
-        timer2.start(1000)  # Expires at 1000ms
+        timer2._start(1000)  # Expires at 1000ms
         sdl_system.start_timer(timer2)
 
         # Verify both timers present
         assert len(sdl_system.timer_map[process.pid()]) == 2
 
         # Expire timers at 200ms
-        await sdl_system.expire(200)
+        await sdl_system._expire(200)
 
         # Only timer2 should remain
         assert len(sdl_system.timer_map[process.pid()]) == 1
@@ -257,7 +257,7 @@ class TestSystemBaseline:
         assert not sdl_system._get_queue().empty()
 
         # Retrieve timer signal
-        timer_signal = await sdl_system.get_next_signal()
+        timer_signal = await sdl_system._get_next_signal()
         assert isinstance(timer_signal, TimeoutTimer)
         assert timer_signal.dst() == process.pid()
 
@@ -275,9 +275,9 @@ class TestSystemBaseline:
         process3 = await BaselineTestProcess.create(None, system=sdl_system)
 
         # Drain start signals
-        _ = await sdl_system.get_next_signal()
-        _ = await sdl_system.get_next_signal()
-        _ = await sdl_system.get_next_signal()
+        _ = await sdl_system._get_next_signal()
+        _ = await sdl_system._get_next_signal()
+        _ = await sdl_system._get_next_signal()
 
         # Verify all registered
         assert len(sdl_system.proc_map) == 3
@@ -333,8 +333,8 @@ class TestSystemBaseline:
         receiver = await BaselineTestProcess.create(None, system=sdl_system)
 
         # Drain start signals
-        _ = await sdl_system.get_next_signal()
-        _ = await sdl_system.get_next_signal()
+        _ = await sdl_system._get_next_signal()
+        _ = await sdl_system._get_next_signal()
 
         # Sender sends message to receiver
         message = MessageSignal.create()
@@ -347,7 +347,7 @@ class TestSystemBaseline:
         assert result is True
 
         # Retrieve signal
-        retrieved = await sdl_system.get_next_signal()
+        retrieved = await sdl_system._get_next_signal()
         assert retrieved.src() == sender.pid()
         assert retrieved.dst() == receiver.pid()
 
@@ -396,7 +396,7 @@ class TestSystemBaseline:
 
         # Queue should be usable
         signal = MessageSignal.create()
-        await sdl_system.enqueue(signal)
+        await sdl_system._enqueue(signal)
         assert not queue1.empty()
 
     async def test_multiple_systems_isolated_process_maps(self):
@@ -486,8 +486,8 @@ class TestSystemBaseline:
         process2 = await BaselineTestProcess.create(None, system=system2)
 
         # Drain start signals
-        _ = await system1.get_next_signal()
-        _ = await system2.get_next_signal()
+        _ = await system1._get_next_signal()
+        _ = await system2._get_next_signal()
 
         # Send signal in system1
         signal1 = MessageSignal.create()
@@ -506,8 +506,8 @@ class TestSystemBaseline:
         assert system2._get_queue().qsize() == 1
 
         # Retrieve signals and verify they're from the correct systems
-        retrieved1 = await system1.get_next_signal()
-        retrieved2 = await system2.get_next_signal()
+        retrieved1 = await system1._get_next_signal()
+        retrieved2 = await system2._get_next_signal()
 
         assert retrieved1 is signal1
         assert retrieved2 is signal2

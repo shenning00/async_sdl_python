@@ -37,6 +37,29 @@ The PySDL framework consists of these primary classes:
 
 ---
 
+## `run()`
+
+```python
+pysdl.run(process_type, config_data=None, *, on_error=None) -> None
+```
+
+Create a system with one root process, and run it until a process calls `self._system.stop()`.
+
+**Parameters:**
+- `process_type`: Class of the root process
+- `config_data`: Optional configuration data for the root process
+- `on_error`: Called when a signal handler raises, as in [`SdlSystem`](#sdlsystem)
+
+**Raises:**
+- `RuntimeError`: If an asyncio event loop is already running. Create an `SdlSystem` and await its `run()` method instead
+
+**Example:**
+```python
+pysdl.run(MyProcess, {"port": 8080})
+```
+
+---
+
 ## SdlSystem
 
 The central system class managing the event loop, process registry, and signal routing.
@@ -49,6 +72,8 @@ The central system class managing the event loop, process registry, and signal r
 class SdlSystem:
     proc_map: Dict[str, SdlProcess]       # Process registry
     timer_map: Dict[str, List[SdlTimer]]  # Active timers
+    registry: SdlRegistry                 # Names of this system's processes
+    on_error: Callable | None             # Called when a handler raises
     _queue: asyncio.Queue[SdlSignal] | None  # Lazily initialized signal queue
     _stop: bool                            # Stop flag
 ```
@@ -56,10 +81,19 @@ class SdlSystem:
 ### Constructor
 
 ```python
-def __init__(self)
+def __init__(self, *, on_error=None)
 ```
 
 Creates a new SDL system instance with empty registries.
+
+**Parameters:**
+- `on_error`: Optional function or coroutine function, called as `on_error(process, signal, exception)` when a signal handler raises. The error and its traceback are logged first. The system keeps running unless the hook stops it
+
+**Stop on the first error:**
+```python
+system = SdlSystem()
+system.on_error = lambda process, signal, error: system.stop()
+```
 
 **Example:**
 ```python
@@ -110,27 +144,8 @@ Unregister a process and clean up its resources.
 
 **Example:**
 ```python
-# Usually called by process.stop_process()
+# Usually called by process.terminate()
 system.unregister(process)
-```
-
----
-
-#### `async enqueue(signal: SdlSignal) -> None`
-
-Add a signal to the system queue.
-
-**Parameters:**
-- `signal`: Signal to enqueue
-
-**Raises:**
-- `ValidationError`: If signal is None or invalid
-- `QueueError`: If queue operation fails
-
-**Example:**
-```python
-# Usually called by process.input()
-await system.enqueue(signal)
 ```
 
 ---
@@ -178,14 +193,7 @@ Start a timer for a process.
 - Stops timer if already running (prevents duplicates)
 - Adds timer to `timer_map[pid]`
 
-**Example:**
-```python
-# Usually called by process.start_timer()
-timer = MyTimer.create()
-timer.set_src(process_pid)
-timer.start(expiry_time_ms)
-system.start_timer(timer)
-```
+**Note:** Called by `SdlProcess.start_timer()`, which also sets the expiry time. Use that instead.
 
 ---
 
@@ -258,25 +266,6 @@ self._system.stop()
 
 ---
 
-#### `async expire(msec: int) -> None`
-
-Check for and deliver expired timers.
-
-**Parameters:**
-- `msec`: Current time in milliseconds
-
-**Side Effects:**
-- Delivers expired timers as signals
-- Removes expired timers from `timer_map`
-
-**Example:**
-```python
-# Called automatically by event loop
-await system.expire(int(time() * 1000))
-```
-
----
-
 ## SdlProcess
 
 Base class for all processes (actors).
@@ -284,13 +273,13 @@ Base class for all processes (actors).
 ### Constructor
 
 ```python
-def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, system: Optional[SdlSystem] = None)
+def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system: SdlSystem)
 ```
 
 **Parameters:**
 - `parent_pid`: PID of parent process (or None for root processes)
 - `config_data`: Optional configuration data
-- `system`: SDL system instance (required in v1.0.0+)
+- `system`: SDL system instance (required, by keyword)
 
 **Note:** Use `await Process.create()` instead of calling `__init__` directly.
 
@@ -298,14 +287,14 @@ def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None,
 
 ### Class Methods
 
-#### `async create(parent_pid: Optional[str], config_data: Optional[Any] = None, system: Optional[SdlSystem] = None) -> SdlProcess`
+#### `async create(parent_pid: Optional[str], config_data: Optional[Any] = None, *, system: SdlSystem) -> SdlProcess`
 
 Factory method to create and register a process.
 
 **Parameters:**
 - `parent_pid`: PID of parent process
 - `config_data`: Optional configuration data
-- `system`: SDL system instance (required in v1.0.0+)
+- `system`: SDL system instance (required, by keyword)
 
 **Returns:**
 - Fully initialized and registered process instance
@@ -407,6 +396,20 @@ async def handler(self, signal):
 
 ---
 
+#### `async spawn(process_type: Type[SdlProcess], config_data: Optional[Any] = None) -> SdlProcess`
+
+Create a child of this process in the same system. Short for `process_type.create(self.pid(), config_data, system=self._system)`.
+
+**Raises:**
+- `ValidationError`: If `process_type` is not a process class
+
+**Example:**
+```python
+worker = await self.spawn(WorkerProcess, {"queue": "mail"})
+```
+
+---
+
 #### `async output(signal: SdlSignal, dst: str | SdlProcess) -> bool`
 
 Send a signal to another process.
@@ -434,64 +437,40 @@ async def handler(self, signal):
 
 ---
 
-#### `start_timer(timer: SdlTimer, msec: int) -> None`
+#### `start_timer(timer: SdlTimer | Type[SdlTimer], *, delay, at) -> SdlTimer`
 
-Start a timer that will expire after specified milliseconds (relative time).
+Start a timer, restarting it if it is already running. Give exactly one of `delay` and `at`.
 
 **Parameters:**
-- `timer`: Timer instance
-- `msec`: Milliseconds until expiry (relative time)
+- `timer`: Timer instance, or a timer class to create one from
+- `delay`: Time from now, in seconds (`float`) or as a `timedelta`
+- `at`: `datetime` at which the timer should expire. Without a timezone, it is in local time. A past time expires at once
+
+**Returns:**
+- The started timer, which can be passed to `stop_timer()`
 
 **Side Effects:**
 - Sets timer source/destination to `self.pid()`
-- Calculates absolute expiry time
 - Registers timer with system
 
 **Raises:**
-- `ValidationError`: If timer is not an SdlTimer instance
-- `TimerError`: If msec is negative
+- `ValidationError`: If timer is not an SdlTimer instance or class
+- `TimerError`: If `delay` is negative, or not exactly one of `delay` and `at` is given
 
 **Example:**
 ```python
+from datetime import datetime, timedelta, timezone
+
 class MyProcess(SdlProcess):
     class TimeoutTimer(SdlTimer):
         pass
 
     async def handler(self, signal):
-        # Start 5 second timer
-        self.start_timer(self.TimeoutTimer.create(), 5000)
-```
+        self.timeout = self.start_timer(self.TimeoutTimer, delay=1.5)
 
----
-
-#### `start_timer_abs(timer: SdlTimer, sec: int) -> None`
-
-Start a timer with absolute expiry time in seconds.
-
-**Parameters:**
-- `timer`: Timer instance
-- `sec`: Absolute time in seconds since the epoch when timer should expire
-
-**Side Effects:**
-- Sets timer source/destination to `self.pid()`
-- Registers timer with system using absolute time
-
-**Raises:**
-- `ValidationError`: If timer is not an SdlTimer instance
-- `TimerError`: If sec is not positive
-
-**Example:**
-```python
-from time import time
-
-class MyProcess(SdlProcess):
-    class ScheduledTimer(SdlTimer):
-        pass
-
-    async def handler(self, signal):
-        # Timer expires at specific time
-        expiry_time = int(time()) + 3600  # 1 hour from now
-        self.start_timer_abs(self.ScheduledTimer.create(), expiry_time)
+    async def nightly(self, signal):
+        tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+        self.start_timer(self.TimeoutTimer, at=tomorrow)
 ```
 
 ---
@@ -525,7 +504,7 @@ Initiate process shutdown.
 **Side Effects:**
 - Sends `SdlStoppingSignal` to self
 - If the process has no `SdlStoppingSignal` handler in any state, it is stopped when the signal is processed
-- Otherwise, the handler must call `stop_process()`. A catch-all `SdlStarSignal` handler also receives this signal
+- Otherwise, the handler must call `terminate()`. A catch-all `SdlStarSignal` handler also receives this signal
 
 **Example:**
 ```python
@@ -535,7 +514,7 @@ async def shutdown_handler(self, signal):
 
 ---
 
-#### `stop_process() -> None`
+#### `terminate() -> None`
 
 Immediately stop and unregister the process.
 
@@ -547,7 +526,7 @@ Immediately stop and unregister the process.
 **Example:**
 ```python
 async def stopping_handler(self, signal):
-    self.stop_process()
+    self.terminate()
 ```
 
 ---
@@ -640,14 +619,14 @@ Base class for singleton processes (only one instance can exist in each system).
 
 ### Class Methods
 
-#### `async create(parent_pid: Optional[str], config_data: Optional[Any] = None, system: Optional[SdlSystem] = None) -> SdlSingletonProcess`
+#### `async create(parent_pid: Optional[str], config_data: Optional[Any] = None, *, system: SdlSystem) -> SdlSingletonProcess`
 
 Create or return existing singleton instance.
 
 **Parameters:**
 - `parent_pid`: PID of parent process
 - `config_data`: Optional configuration data
-- `system`: SDL system instance (required in v1.0.0+)
+- `system`: SDL system instance (required, by keyword)
 
 **Returns:**
 - The singleton instance
@@ -837,58 +816,11 @@ class MySignal(SdlSignal):
 
 ## SdlTimer
 
-Timer signal that delivers itself after a specified duration.
+Timer signal delivered to the process that started it. Start and stop timers with [`SdlProcess.start_timer()`](#start_timertimer-sdltimer--typesdltimer--delay-at---sdltimer) and `SdlProcess.stop_timer()`.
 
 **Inherits from:** `SdlSignal`
 
 ### Instance Methods
-
-#### `start(msec: int) -> None`
-
-Set the timer duration.
-
-**Parameters:**
-- `msec`: Absolute expiry time in milliseconds since epoch
-
-**Example:**
-```python
-timer = MyTimer.create()
-current_time_ms = int(time() * 1000)
-timer.start(current_time_ms + 5000)  # 5 seconds from now
-```
-
----
-
-#### `expired() -> bool`
-
-Check if timer has expired.
-
-**Returns:**
-- `True` if expired, `False` otherwise
-
-**Example:**
-```python
-if timer.expired():
-    print("Timer has expired!")
-```
-
----
-
-#### `expire(msec: int) -> None`
-
-Update timer expiry check.
-
-**Parameters:**
-- `msec`: Current time in milliseconds
-
-**Example:**
-```python
-timer.expire(current_time_ms)
-if timer.expired():
-    # Deliver timer
-```
-
----
 
 #### `appcorr() -> int`
 
@@ -929,17 +861,20 @@ Represents a state in a finite state machine.
 ### Constructor
 
 ```python
-def __init__(self, name: str)
+def __init__(self, name: Optional[str] = None)
 ```
 
 **Parameters:**
-- `name`: State name
+- `name`: State name. If left out, the state takes the name of the class attribute it is assigned to
 
 **Example:**
 ```python
-state_idle = SdlState("idle")
-state_active = SdlState("active")
+class Door(SdlProcess):
+    closed = SdlState()             # Named "closed"
+    opened = SdlState("wide open")
 ```
+
+States created anywhere else, such as in a function or a dictionary, need a name. Using one without raises `ValidationError`.
 
 ---
 
@@ -1121,7 +1056,7 @@ def _init_state_machine(self):
 
 async def stopping_handler(self, signal):
     # Clean up resources
-    self.stop_process()
+    self.terminate()
 ```
 
 ---
@@ -1159,6 +1094,8 @@ Configure the logger with desired settings.
 - `level`: Log level as string (DEBUG, INFO, WARNING, ERROR, CRITICAL). If None, uses current level or environment variable SDL_LOG_LEVEL
 - `categories`: Dictionary mapping category names to enabled status. Category names: "signals", "states", "processes", "timers", "system", "application". If None, all categories remain at current settings
 - `reset`: If True, reset to default configuration before applying settings
+
+Only warnings and errors are shown until this is called or an `SDL_LOG_*` environment variable is set. Messages go to the handlers of Python's `logging` module, or to stdout if there are none, so set up application logging first. Arguments take precedence over the environment variables.
 
 **Example:**
 ```python
@@ -1223,7 +1160,7 @@ SdlLogger.warning("No handler found for signal")
 
 ---
 
-#### `error(message: str) -> None`
+#### `error(message: str, exc: Optional[BaseException] = None) -> None`
 
 Log an error message.
 
@@ -1351,7 +1288,7 @@ Register a child process with optional metadata. The child is added to the end o
 
 **Example:**
 ```python
-child = await WorkerProcess.create(self.pid(), system=system)
+child = await self.spawn(WorkerProcess)
 self.children.register(child, role="worker", priority=1)
 ```
 
@@ -1367,7 +1304,7 @@ Register a child process at the front of the list with optional metadata.
 
 **Example:**
 ```python
-child = await WorkerProcess.create(self.pid(), system=system)
+child = await self.spawn(WorkerProcess)
 self.children.add_to_front(child, role="priority_worker", priority=10)
 ```
 
@@ -1535,84 +1472,29 @@ unique_id = SdlIdGenerator.next()
 
 ### SdlRegistry
 
-Name-based registry for mapping keys to values. Implemented as a singleton.
+Looks up values, usually PIDs, by name. Each system has its own registry: `system.registry`, or `self._system.registry` inside a process.
 
-The registry provides a global key-value store useful for:
-- Registering singleton services (database, logger, config)
-- Looking up well-known processes by name
-- Service discovery
-- Storing arbitrary configuration data
-
-**Usage Pattern:**
 ```python
-from pysdl.registry import SdlRegistry
-
-# Create or get the singleton instance
-registry = SdlRegistry()
-
 # Register a service
-registry.add("database", db_process.pid())
+self._system.registry.add("database", self.pid())
 
-# Look up the service
-db_pid = registry.get("database")
+# Look it up from another process
+db_pid = self._system.registry.get("database")
+if db_pid is not None:
+    await self.output(query, db_pid)
 ```
-
-#### `__init__() -> None`
-
-Get or create the singleton registry instance.
-
-**Returns:**
-- The singleton SdlRegistry instance
-
-**Example:**
-```python
-# All instances reference the same underlying registry
-registry1 = SdlRegistry()
-registry2 = SdlRegistry()
-# registry1 and registry2 are the same instance
-```
-
----
 
 #### `add(key: str, value: Any) -> None`
 
-Register a value under a key.
+Add a value under a name, replacing any existing one.
 
-**Parameters:**
-- `key`: Symbolic name/key
-- `value`: Value to store (typically a PID string, but can be any value)
+#### `get(key: str) -> Any | None`
 
-**Example:**
-```python
-registry = SdlRegistry()
-registry.add("database", db_process.pid())
-registry.add("config", {"timeout": 30, "retries": 3})
-```
+Look up a name. Returns `None` if it is not registered.
 
----
+#### `remove(key: str) -> bool`
 
-#### `get(key: str) -> Any`
-
-Look up value by key.
-
-**Parameters:**
-- `key`: Symbolic name/key
-
-**Returns:**
-- The stored value
-
-**Raises:**
-- `KeyError`: If key is not found in registry
-
-**Example:**
-```python
-registry = SdlRegistry()
-try:
-    db_pid = registry.get("database")
-    await self.output(signal, db_pid)
-except KeyError:
-    SdlLogger.error("Database service not registered")
-```
+Remove a name. Returns `True` if it was registered. Names are not removed automatically when a process stops.
 
 ---
 
@@ -1660,7 +1542,7 @@ class WorkerProcess(SdlProcess):
         SdlLogger.info(f"Worker {self.pid()} processing work")
 
         # Start timeout timer
-        self.start_timer(self.TimeoutTimer.create(), 5000)
+        self.start_timer(self.TimeoutTimer.create(), delay=5)
 
         # Do work...
         await self.next_state(self.state_working)
@@ -1677,7 +1559,7 @@ class WorkerProcess(SdlProcess):
     async def stopping_handler(self, signal):
         """Handle shutdown."""
         SdlLogger.info(f"Worker {self.pid()} stopping")
-        self.stop_process()
+        self.terminate()
 
     def _init_state_machine(self):
         """Define state machine."""
@@ -1693,8 +1575,8 @@ class ManagerProcess(SdlProcess):
 
     async def start_handler(self, signal):
         """Create workers."""
-        self.worker1 = await WorkerProcess.create(self.pid(), system=self._system)
-        self.worker2 = await WorkerProcess.create(self.pid(), system=self._system)
+        self.worker1 = await self.spawn(WorkerProcess)
+        self.worker2 = await self.spawn(WorkerProcess)
 
         # Send work request
         work = WorkRequest.create(data="Build widget")
@@ -1708,6 +1590,8 @@ class ManagerProcess(SdlProcess):
 
 async def main():
     """Entry point."""
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system instance
     system = SdlSystem()
 

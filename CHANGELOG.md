@@ -7,13 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - Unreleased
+
+See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
+
 ### Added
+- `pysdl.run(process_type)`, which creates a system and runs one root process
+- `SdlProcess.spawn(process_type)`, which creates a child process
+- `SdlState()` without a name takes the name of its class attribute
+- `start_timer()` accepts a timer class, and returns the timer
+- `start_timer(timer, delay=...)` in seconds or as a `timedelta`, and `at=datetime`
+- `SdlSystem(on_error=...)`, called when a signal handler raises an exception
+- `SdlSystem.registry`, and `SdlRegistry.remove()`
+- `SdlProcess.terminate()`
 - `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
 - `SdlProcess.output()` accepts a process as well as a PID
 - `star`, `wait`, `on`, and `LogCategory` can be imported from `pysdl`
-
-### Deprecated
-- `SdlSystem.startTimer()` and `stopTimer()`; use `start_timer()` and `stop_timer()`
 
 ### Fixed
 - `create(data=...)` works as documented for signals and timers. The parameter was
@@ -21,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sending one signal object to several processes no longer misroutes it
 - Signal, timer, and process subclasses no longer share their parent's ID
 - Saved signals are replayed once, with their original sender
-- `start_timer_abs()` now waits until the given time instead of firing immediately
+- Timers with an absolute time wait until that time instead of firing immediately
 - Stopping or restarting a timer cancels an expiry that is queued but not handled
 - Singleton processes are now per system and can be recreated after being stopped
 - Signals without a source are no longer dropped when debug logging is enabled
@@ -29,15 +38,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - States with the same name are now equal
 
 ### Removed
+- `start_timer(timer, msec)` and `start_timer_abs()`; use `delay=` and `at=`
+- `SdlProcess.stop_process()`; use `terminate()`
+- `SdlSystem.startTimer()` and `stopTimer()`; use `start_timer()` and `stop_timer()`
+- `InvalidStateError`, `ProcessNotFoundError`, and `StateTransitionError`, which were
+  never raised
+- Internal methods from the public API: `SdlProcess.input()`, `lookup_transition()`, and
+  `incr_instance()`; `SdlSystem.enqueue()`, `get_next_signal()`, and `expire()`;
+  `SdlTimer.start()`, `expire()`, and `expired()`
 - `SdlSystem.ready_list`, which was never read and grew with every signal
 
 ### Changed
+- Importing PySDL no longer configures Python logging. Call `SdlLogger.configure()` to
+  see output below WARNING
+- `SdlLogger.configure(level=...)` takes precedence over `SDL_LOG_LEVEL`
+- Exceptions in signal handlers are logged as errors, with a traceback
+- Processes without a handler for `SdlStartSignal` no longer cause a warning
+- `system` is a required keyword argument when creating a process
+- `SdlRegistry` is no longer a singleton, and `get()` returns `None` for unknown names
 - `SdlSystem.run()` no longer stops the asyncio event loop. Programs that use
   `loop.run_forever()` must switch to `asyncio.run(main())`, or they will not exit
 - `SdlProcess.output()` sends a copy and leaves the original signal unchanged
 - A handler registered for a signal class no longer matches its subclasses, which
   previously happened only if the parent's ID was assigned first
-- `SdlSingletonProcess.create()` always requires `system`
 - `SdlProcess.stop()` stops a process that has no `SdlStoppingSignal` handler
 - Registering a handler that is not defined with `async def` raises `ValidationError`
 - Optimized CI cache configuration
@@ -76,8 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Improved troubleshooting guide with common migration issues
 
 ### Migration
-See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for detailed upgrade instructions from v0.0.1 to v1.0.0.
-
 ## [0.0.1] - Initial Release
 
 ### Added
@@ -135,6 +156,7 @@ The initial release established the core framework with:
 
 ---
 
-[Unreleased]: https://github.com/shenning00/async_sdl_python/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/shenning00/async_sdl_python/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/shenning00/async_sdl_python/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/shenning00/async_sdl_python/compare/v0.0.1...v1.0.0
 [0.0.1]: https://github.com/shenning00/async_sdl_python/releases/tag/v0.0.1

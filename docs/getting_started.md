@@ -11,7 +11,7 @@ This tutorial will teach you PySDL step-by-step by building progressively comple
 5. [State Transitions](#state-transitions)
 6. [Using Timers](#using-timers)
 7. [Process Hierarchies](#process-hierarchies)
-8. [Declaring Handlers with `@on`](#declaring-handlers-with-on)
+8. [More Control](#more-control)
 9. [Star Wildcard Matching](#star-wildcard-matching)
 10. [Common Patterns](#common-patterns)
 11. [Troubleshooting Tips](#troubleshooting-tips)
@@ -67,197 +67,92 @@ python3 -c "import pysdl; print('PySDL installed successfully!')"
 
 Let's create the simplest possible PySDL program: a process that starts and immediately stops.
 
-### Step 1: Import Required Classes
+Save this as `hello.py`:
 
 ```python
-import asyncio
-from pysdl import (
-    SdlProcess,           # Base class for processes
-    SdlState,             # State representation
-    SdlSystem,            # System event loop
-    SdlStartSignal,       # Start signal
-    SdlStoppingSignal,    # Stopping signal
-    SdlLogger             # Logging
-)
-from pysdl.state import start  # Pre-defined "start" state
-```
+import pysdl
+from pysdl import SdlLogger, SdlProcess, SdlStartSignal, on, start
 
-### Step 2: Define Your Process
 
-```python
 class HelloProcess(SdlProcess):
     """Our first process."""
 
-    def _init_state_machine(self):
-        """Define what signals this process handles."""
-        # When in "start" state and receive SdlStartSignal,
-        # call start_handler
-        self._event(start, SdlStartSignal, self.start_handler)
-
-        # Call _done() at the end of _init_state_machine() for clarity (recommended)
-        # This marks completion of the state machine setup
-        self._done()
-
-    async def start_handler(self, signal):
-        """Handler called when process starts."""
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
+        """Called when the process starts."""
         SdlLogger.info("Hello from PySDL!")
-        # Stop the system
         self._system.stop()
-```
-
-### Step 3: Create and Run
-
-```python
-async def main():
-    """Entry point."""
-    # Create a system instance
-    system = SdlSystem()
-
-    # Create the process (automatically registered with system)
-    await HelloProcess.create(parent_pid=None, system=system)
-
-    # Run the system (runs until stopped)
-    await system.run()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    SdlLogger.configure()  # Show PySDL's log output
+    pysdl.run(HelloProcess)
 ```
 
-### Step 4: Run It
+Run it:
 
 ```bash
 python hello.py
 ```
 
-**Output:**
-```
-Created         HelloProcess(1.0) [None] [HelloProcess(1.0)]
-State           HelloProcess(1.0) [none->start]
-SdlSig          SdlStartSignal [HelloProcess(1.0)] [HelloProcess(1.0)]
-Hello from PySDL!
-```
+The output includes `Hello from PySDL!`, along with PySDL's own log of processes, states, and signals.
 
-**What happened:**
+**Key Concepts:**
 
-1. `HelloProcess.create()` created and registered the process
-2. `_init_state_machine()` defined the state machine
-3. `SdlStartSignal` was automatically sent to the process
-4. `start_handler()` was called, which logged a message and stopped the system
+- **Process**: A class that inherits from `SdlProcess`
+- **`@on(state, signal)`**: Marks the method that handles a signal in a state
+- **`start` and `SdlStartSignal`**: Every process begins in the `start` state and receives this signal first
+- **`pysdl.run()`**: Creates a system with one root process and runs it until something calls `self._system.stop()`
 
 ---
 
 ## Sending Signals
 
-Let's make two processes talk to each other.
-
-### Step 1: Define a Custom Signal
+Let's make two processes talk to each other. The greeter creates the receiver, greets it, and stops the program when it gets a reply.
 
 ```python
-from pysdl import SdlSignal
+import pysdl
+from pysdl import SdlLogger, SdlProcess, SdlSignal, SdlStartSignal, on, start
+
 
 class GreetingSignal(SdlSignal):
     """A greeting signal with a message."""
 
-    def dumpdata(self):
-        """Pretty-print the data."""
-        return f"Greeting: {self.data}"
-```
 
-### Step 2: Define Greeter Process
-
-```python
-class GreeterProcess(SdlProcess):
-    """Process that sends a greeting."""
-
-    state_waiting = SdlState("waiting")
-
-    def __init__(self, parent_pid, config_data=None, system=None):
-        super().__init__(parent_pid, config_data, system=system)
-        # Extract friend_pid from config_data
-        self.friend_pid = config_data.get("friend_pid") if config_data else None
-
-    async def start_handler(self, signal):
-        """Send greeting to friend."""
-        greeting = GreetingSignal.create("Hello, friend!")
-        await self.output(greeting, self.friend_pid)
-
-        SdlLogger.info(f"{self.pid()} sent greeting")
-        await self.next_state(self.state_waiting)
-
-    def _init_state_machine(self):
-        self._event(start, SdlStartSignal, self.start_handler)
-        self._done()
-```
-
-### Step 3: Define Receiver Process
-
-```python
 class ReceiverProcess(SdlProcess):
-    """Process that receives greetings."""
+    """Replies to greetings."""
 
-    state_listening = SdlState("listening")
-
-    async def start_handler(self, signal):
-        """Start listening for greetings."""
-        SdlLogger.info(f"{self.pid()} is listening")
-        await self.next_state(self.state_listening)
-
-    async def listening_greeting(self, signal):
-        """Handle greeting signal."""
+    @on(start, GreetingSignal)
+    async def reply(self, signal):
         SdlLogger.info(f"{self.pid()} received: {signal.data}")
+        await self.output(GreetingSignal.create("Hi there!"), signal.src())
 
-        # Reply back
-        reply = GreetingSignal.create("Hi there!")
-        await self.output(reply, signal.src())
 
-        # Stop after replying
-        await self.stop()
+class GreeterProcess(SdlProcess):
+    """Sends a greeting."""
 
-    async def stopping_handler(self, signal):
-        """Clean up."""
-        self.stop_process()
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
+        receiver = await self.spawn(ReceiverProcess)
+        await self.output(GreetingSignal.create("Hello, friend!"), receiver)
+
+    @on(start, GreetingSignal)
+    async def finish(self, signal):
+        SdlLogger.info(f"{self.pid()} received: {signal.data}")
         self._system.stop()
-
-    def _init_state_machine(self):
-        self._event(start, SdlStartSignal, self.start_handler)
-        self._event(self.state_listening, GreetingSignal, self.listening_greeting)
-        self._event(self.state_listening, SdlStoppingSignal, self.stopping_handler)
-        self._done()
-```
-
-### Step 4: Create Both Processes
-
-```python
-async def main():
-    """Create both processes."""
-    # Create a system instance
-    system = SdlSystem()
-
-    # Create receiver first
-    receiver = await ReceiverProcess.create(None, system=system)
-
-    # Create greeter with receiver's PID in config_data
-    greeter = await GreeterProcess.create(
-        None,
-        config_data={"friend_pid": receiver.pid()},
-        system=system
-    )
-
-    # Run the system
-    await system.run()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    SdlLogger.configure()  # Show PySDL's log output
+    pysdl.run(GreeterProcess)
 ```
 
 **Key Concepts:**
 
 - **Custom Signals**: Subclass `SdlSignal` to create typed messages
-- **Signal Data**: Use the `data` field to carry payloads
-- **`output()`**: Send signals to other processes by PID
-- **`signal.src()`**: Get the sender's PID for replies
+- **Signal Data**: Pass a payload to `create()`, and read it from `signal.data`
+- **`spawn()`**: Creates a child process in the same system
+- **`output()`**: Sends a signal to a process, or to a PID such as `signal.src()`
 
 ---
 
@@ -265,86 +160,68 @@ if __name__ == "__main__":
 
 States define what signals a process can handle. Let's build a traffic light.
 
-### Step 1: Define States and Signals
-
 ```python
+import pysdl
+from pysdl import SdlLogger, SdlProcess, SdlSignal, SdlStartSignal, SdlState, on, start
+
+
 class ChangeSignal(SdlSignal):
     """Signal to change light."""
-    pass
+
+
+class DoneSignal(SdlSignal):
+    """Sent when the light is red again."""
 
 
 class TrafficLight(SdlProcess):
     """A traffic light with three states."""
 
-    # Define states
-    state_red = SdlState("red")
-    state_yellow = SdlState("yellow")
-    state_green = SdlState("green")
-```
+    red = SdlState()
+    yellow = SdlState()
+    green = SdlState()
 
-### Step 2: Define Handlers for Each State
-
-```python
-    async def start_handler(self, signal):
-        """Start with red light."""
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
         SdlLogger.info("Traffic light initialized: RED")
-        await self.next_state(self.state_red)
+        await self.next_state(self.red)
 
+    @on(red, ChangeSignal)
     async def red_change(self, signal):
-        """Red -> Green."""
         SdlLogger.info("Changing: RED -> GREEN")
-        await self.next_state(self.state_green)
+        await self.next_state(self.green)
 
+    @on(green, ChangeSignal)
     async def green_change(self, signal):
-        """Green -> Yellow."""
         SdlLogger.info("Changing: GREEN -> YELLOW")
-        await self.next_state(self.state_yellow)
+        await self.next_state(self.yellow)
 
+    @on(yellow, ChangeSignal)
     async def yellow_change(self, signal):
-        """Yellow -> Red."""
         SdlLogger.info("Changing: YELLOW -> RED")
-        await self.next_state(self.state_red)
-```
+        await self.next_state(self.red)
+        await self.output(DoneSignal.create(), signal.src())
 
-### Step 3: Define State Machine
 
-```python
-    def _init_state_machine(self):
-        """Map signals to handlers based on current state."""
-        self._event(start, SdlStartSignal, self.start_handler)
-
-        # ChangeSignal has different behavior in each state
-        self._event(self.state_red, ChangeSignal, self.red_change)
-        self._event(self.state_green, ChangeSignal, self.green_change)
-        self._event(self.state_yellow, ChangeSignal, self.yellow_change)
-
-        self._done()
-```
-
-### Step 4: Create a Controller
-
-```python
 class Controller(SdlProcess):
     """Controls the traffic light."""
 
-    async def start_handler(self, signal):
-        """Create traffic light and trigger changes."""
-        self.light = await TrafficLight.create(self.pid(), system=self._system)
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
+        light = await self.spawn(TrafficLight)
+        for _ in range(3):
+            await self.output(ChangeSignal.create(), light)
 
-        # Send multiple change signals
-        await self.output(ChangeSignal.create(), self.light.pid())
-        await self.output(ChangeSignal.create(), self.light.pid())
-        await self.output(ChangeSignal.create(), self.light.pid())
-
-        # Stop system after changes
+    @on(start, DoneSignal)
+    async def finish(self, signal):
         self._system.stop()
 
-    def _init_state_machine(self):
-        self._event(start, SdlStartSignal, self.start_handler)
-        self._done()
+
+if __name__ == "__main__":
+    SdlLogger.configure(level="INFO")  # Hide PySDL's own events
+    pysdl.run(Controller)
 ```
 
-**Output:**
+**Output** (timestamps omitted):
 ```
 Traffic light initialized: RED
 Changing: RED -> GREEN
@@ -354,10 +231,10 @@ Changing: YELLOW -> RED
 
 **Key Concepts:**
 
-- **States**: Define process behavior modes
+- **States**: Create them as class attributes. `red = SdlState()` is named `red`; use `SdlState("name")` for a different name
 - **State-Dependent Handlers**: Same signal, different behavior per state
 - **State Transitions**: Use `await self.next_state(state)`
-- **Logging**: State transitions are automatically logged
+- **Logging**: State transitions are logged at DEBUG level
 
 ---
 
@@ -365,100 +242,44 @@ Changing: YELLOW -> RED
 
 Timers are signals that deliver themselves after a delay.
 
-### Step 1: Define a Timer
-
 ```python
-from pysdl import SdlTimer
+import pysdl
+from pysdl import SdlLogger, SdlProcess, SdlStartSignal, SdlState, SdlTimer, on, start
+
 
 class CoffeeTimer(SdlTimer):
-    """Timer for coffee brewing."""
-    pass
+    """Expires when the coffee is ready."""
 
 
 class CoffeeMaker(SdlProcess):
     """Coffee maker process."""
 
-    state_idle = SdlState("idle")
-    state_brewing = SdlState("brewing")
-```
+    brewing = SdlState()
 
-### Step 2: Start the Timer
-
-```python
-    async def start_handler(self, signal):
-        """Initialize coffee maker."""
-        SdlLogger.info("Coffee maker ready")
-        await self.next_state(self.state_idle)
-
-    async def idle_brew_request(self, signal):
-        """Start brewing coffee."""
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
         SdlLogger.info("Starting to brew coffee...")
+        self.start_timer(CoffeeTimer, delay=5)  # Seconds
+        await self.next_state(self.brewing)
 
-        # Start 5-second timer
-        self.timer = CoffeeTimer.create()
-        self.start_timer(self.timer, 5000)  # 5000 ms = 5 seconds
-
-        await self.next_state(self.state_brewing)
-```
-
-### Step 3: Handle Timer Expiry
-
-```python
-    async def brewing_timer_expired(self, signal):
-        """Coffee is ready!"""
+    @on(brewing, CoffeeTimer)
+    async def ready(self, signal):
         SdlLogger.info("Coffee is ready! ☕")
-        await self.next_state(self.state_idle)
-
-        # Stop the system
         self._system.stop()
-```
-
-### Step 4: Define Brew Request Signal
-
-```python
-class BrewRequest(SdlSignal):
-    """Request to brew coffee."""
-    pass
-```
-
-### Step 5: Complete State Machine
-
-```python
-    def _init_state_machine(self):
-        self._event(start, SdlStartSignal, self.start_handler)
-        self._event(self.state_idle, BrewRequest, self.idle_brew_request)
-        self._event(self.state_brewing, CoffeeTimer, self.brewing_timer_expired)
-        self._done()
-```
-
-### Step 6: Create and Test
-
-```python
-async def main():
-    """Test coffee maker."""
-    # Create system instance
-    system = SdlSystem()
-
-    # Create coffee maker
-    coffee_maker = await CoffeeMaker.create(None, system=system)
-
-    # Send brew request
-    await coffee_maker.input(BrewRequest.create())
-
-    # Run the system
-    await system.run()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    SdlLogger.configure()  # Show PySDL's log output
+    pysdl.run(CoffeeMaker)
 ```
 
 **Key Concepts:**
 
 - **Timer Definition**: Subclass `SdlTimer`
-- **Starting Timers**: `self.start_timer(timer, milliseconds)`
+- **Starting Timers**: `self.start_timer(CoffeeTimer, delay=seconds)`, or `at=` with a `datetime`
 - **Timer Expiry**: Timer delivered as a signal to the process
-- **Multiple Timers**: A process can have many concurrent timers
+- **Stopping Timers**: `start_timer()` returns the timer. Pass it to `self.stop_timer()`
+- **Multiple Timers**: A process can run timers of several classes at once. Starting a class that is already running restarts it. To run several of one class, create them with `CoffeeTimer.create()` and give each a different `set_appcorr()` value
 
 ---
 
@@ -466,161 +287,103 @@ if __name__ == "__main__":
 
 Let's build a parent-child relationship: a supervisor and workers.
 
-### Step 1: Define Worker Process
-
 ```python
+import pysdl
+from pysdl import (
+    SdlChildrenManager, SdlLogger, SdlProcess, SdlSignal, SdlStartSignal, SdlTimer, on, start
+)
+
+
 class WorkSignal(SdlSignal):
     """Signal to perform work."""
-    pass
+
+
+class WorkDoneSignal(SdlSignal):
+    """Sent to the supervisor when work is complete."""
+
+
+class WorkTimer(SdlTimer):
+    """Simulates work."""
 
 
 class WorkerProcess(SdlProcess):
     """Worker process."""
 
-    state_idle = SdlState("idle")
-
-    async def start_handler(self, signal):
-        """Worker is ready."""
-        SdlLogger.info(f"Worker {self.pid()} ready")
-        await self.next_state(self.state_idle)
-
-    async def idle_work(self, signal):
-        """Perform work."""
+    @on(start, WorkSignal)
+    async def work(self, signal):
         SdlLogger.info(f"Worker {self.pid()} working...")
+        self.start_timer(WorkTimer, delay=1)
 
-        # Simulate work with a timer
-        self.start_timer(SdlTimer.create(), 1000)
-
-    async def idle_timer(self, signal):
-        """Work complete."""
+    @on(start, WorkTimer)
+    async def work_complete(self, signal):
         SdlLogger.info(f"Worker {self.pid()} done!")
+        await self.output(WorkDoneSignal.create(), self.get_parent())
 
-        # Notify parent
-        parent = self.get_parent()
-        if parent:
-            done_signal = SdlSignal.create()
-            await self.output(done_signal, parent)
 
-    def _init_state_machine(self):
-        self._event(start, SdlStartSignal, self.start_handler)
-        self._event(self.state_idle, WorkSignal, self.idle_work)
-        self._event(self.state_idle, SdlTimer, self.idle_timer)
-        self._done()
-```
-
-### Step 2: Define Supervisor Process
-
-```python
 class SupervisorProcess(SdlProcess):
     """Supervisor managing workers."""
 
-    async def start_handler(self, signal):
-        """Create worker pool."""
-        SdlLogger.info("Supervisor creating workers")
-
-        # Create workers (parent_pid = self.pid())
-        self.worker1 = await WorkerProcess.create(self.pid(), system=self._system)
-        self.worker2 = await WorkerProcess.create(self.pid(), system=self._system)
-        self.worker3 = await WorkerProcess.create(self.pid(), system=self._system)
-
-        # Assign work
-        await self.output(WorkSignal.create(), self.worker1.pid())
-        await self.output(WorkSignal.create(), self.worker2.pid())
-        await self.output(WorkSignal.create(), self.worker3.pid())
-
-    def _init_state_machine(self):
-        self._event(start, SdlStartSignal, self.start_handler)
-        self._done()
-```
-
-### Step 3: Track Children with SdlChildrenManager
-
-```python
-from pysdl import SdlChildrenManager
-
-
-class AdvancedSupervisor(SdlProcess):
-    """Supervisor with child tracking."""
-
-    def __init__(self, parent_pid, config_data, system=None):
+    def __init__(self, parent_pid, config_data=None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.children = SdlChildrenManager()
         self.work_completed = 0
 
-    async def start_handler(self, signal):
-        """Create and track workers."""
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
         for i in range(3):
-            worker = await WorkerProcess.create(self.pid(), system=self._system)
-            # Register with metadata
-            self.children.register(worker, worker_id=i, status="idle")
+            worker = await self.spawn(WorkerProcess)
+            self.children.register(worker, worker_id=i)
+            await self.output(WorkSignal.create(), worker)
 
-            # Assign work
-            await self.output(WorkSignal.create(), worker.pid())
-
-    async def work_done_handler(self, signal):
-        """Track completed work."""
+    @on(start, WorkDoneSignal)
+    async def work_done(self, signal):
         self.work_completed += 1
         SdlLogger.info(f"Work completed: {self.work_completed}/3")
-
-        if self.work_completed == 3:
-            SdlLogger.info("All work complete!")
+        if self.work_completed == self.children.get_count():
             self._system.stop()
 
-    def _init_state_machine(self):
-        self._event(start, SdlStartSignal, self.start_handler)
-        self._event(start, SdlSignal, self.work_done_handler)
-        self._done()
+
+if __name__ == "__main__":
+    SdlLogger.configure()  # Show PySDL's log output
+    pysdl.run(SupervisorProcess)
 ```
 
 **Key Concepts:**
 
-- **Parent-Child**: Pass `self.pid()` as `parent_pid` when creating children
+- **Parent-Child**: `spawn()` makes the current process the parent
 - **`get_parent()`**: Children can access parent PID
 - **SdlChildrenManager**: Track and filter children with metadata
-- **Supervision**: Parent can monitor and control children
+- **Custom `__init__()`**: Accept `system` as a keyword and pass it on
 
 ---
 
-## Declaring Handlers with `@on`
+## More Control
 
-Instead of writing `_init_state_machine()`, you can mark each handler with the state and signal it handles:
+### Defining Transitions in `_init_state_machine()`
+
+Instead of `@on`, you can define transitions in a method. This is useful when they depend on data that is only known at runtime. Both styles can be combined in one process.
 
 ```python
-import asyncio
-from pysdl import (
-    SdlProcess, SdlSignal, SdlStartSignal, SdlState, SdlSystem, on, start
-)
-
-
-class Ping(SdlSignal):
-    """Sent back and forth."""
-
-
-class Player(SdlProcess):
-    waiting = SdlState("waiting")
-
-    @on(start, SdlStartSignal)
+class HelloProcess(SdlProcess):
     async def begin(self, signal):
-        await self.next_state(self.waiting)
-
-    @on(waiting, Ping)
-    async def finish(self, signal):
-        print(f"{self.pid()} got ping from {signal.src()}")
         self._system.stop()
 
-
-async def main():
-    system = SdlSystem()
-    alice = await Player.create(None, system=system)
-    bob = await Player.create(None, system=system)
-    await alice.output(Ping.create(), bob)
-    await system.run()
-
-
-asyncio.run(main())
+    def _init_state_machine(self):
+        self._event(start, SdlStartSignal, self.begin)
+        self._done()
 ```
 
-Both styles work, and can be combined in one process.
+### Creating a System Yourself
+
+`pysdl.run()` starts its own asyncio event loop. To run PySDL inside an asyncio program, or to start with several processes, create a system:
+
+```python
+async def main():
+    system = SdlSystem()
+    await FirstProcess.create(None, system=system)
+    await SecondProcess.create(None, system=system)
+    await system.run()
+```
 
 ---
 
@@ -737,7 +500,7 @@ class ResponseSignal(SdlSignal):
 class ClientProcess(SdlProcess):
     state_waiting = SdlState("waiting")
 
-    def __init__(self, parent_pid, config_data=None, system=None):
+    def __init__(self, parent_pid, config_data=None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.server_pid = config_data.get("server_pid") if config_data else None
 
@@ -754,7 +517,7 @@ class ClientProcess(SdlProcess):
 
 ```python
 class RetryProcess(SdlProcess):
-    def __init__(self, parent_pid, config_data=None, system=None):
+    def __init__(self, parent_pid, config_data=None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.retry_count = 0
         self.max_retries = 3
@@ -762,7 +525,7 @@ class RetryProcess(SdlProcess):
 
     async def send_with_timeout(self):
         await self.output(RequestSignal.create(), self.server_pid)
-        self.start_timer(self.TimeoutTimer.create(), 5000)
+        self.start_timer(self.TimeoutTimer.create(), delay=5)
 
     async def timeout_handler(self, signal):
         self.retry_count += 1
@@ -877,7 +640,7 @@ process = MyProcess(parent_pid)
    ```python
    # CORRECT - stop the same timer instance
    self.timer = MyTimer.create()
-   self.start_timer(self.timer, 5000)
+   self.start_timer(self.timer, delay=5)
    # later...
    self.stop_timer(self.timer)
 
@@ -940,19 +703,21 @@ await self.output(signal, destination_pid)
 await self.next_state(new_state)
 
 # Starting timers
-self.start_timer(timer, milliseconds)
+self.start_timer(timer, delay=1.5)  # Seconds, or a timedelta
+self.start_timer(timer, at=some_datetime)
 
 # Stopping timers
 self.stop_timer(timer)
 
 # Stopping process
 await self.stop()  # Graceful
-self.stop_process()  # Immediate
+self.terminate()  # Immediate
 
 # Stopping system
 self._system.stop()  # From within a process
 
 # Logging
+SdlLogger.configure()  # Needed to see output below WARNING
 SdlLogger.info("message")
 SdlLogger.warning("message")
 

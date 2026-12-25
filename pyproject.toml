@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pysdl"
-version = "1.0.0"
+version = "2.0.0"
 description = "Asynchronous Python library implementing SDL actor model for event-driven applications"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -165,6 +165,9 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 # Ignore certain rules in source files that access private members intentionally
 "pysdl/process.py" = [
     "SLF001",  # Private member access (needed for _id and _register)
+]
+"pysdl/system.py" = [
+    "SLF001",  # Private member access (drives processes and timers)
 ]
 
 [tool.ruff.format]

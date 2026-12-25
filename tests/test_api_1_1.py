@@ -66,7 +66,7 @@ def system() -> SdlSystem:
 
 async def drain(system: SdlSystem) -> None:
     while not system._get_queue().empty():
-        await system._process_signal(await system.get_next_signal())
+        await system._process_signal(await system._get_next_signal())
 
 
 class TestOnDecorator:
@@ -164,7 +164,7 @@ class TestEventRegistration:
 class TestDefaultStop:
     async def test_stop_without_handler_unregisters(self, system: SdlSystem) -> None:
         player = await Player.create(None, system=system)
-        player.start_timer(Tick.create(), 1000)
+        player.start_timer(Tick.create(), delay=1)
         await player.stop()
         await drain(system)
 
@@ -175,7 +175,7 @@ class TestDefaultStop:
         class Careful(Player):
             @on(BUSY, SdlStoppingSignal)
             async def cleanup(self, _: SdlSignal) -> None:
-                self.stop_process()
+                self.terminate()
 
         player = await Careful.create(None, system=system)
         await player.stop()
@@ -208,13 +208,3 @@ class TestConveniences:
     def test_exports(self, name: str) -> None:
         assert name in pysdl.__all__
         assert hasattr(pysdl, name)
-
-    def test_camel_case_timer_methods_are_deprecated(self, system: SdlSystem) -> None:
-        timer = Tick.create()
-        timer.set_src("P(1.1)")
-        with pytest.warns(DeprecationWarning, match="start_timer"):
-            system.startTimer(timer)
-        assert system.timer_map == {"P(1.1)": [timer]}
-        with pytest.warns(DeprecationWarning, match="stop_timer"):
-            assert system.stopTimer(timer) is True
-        assert system.timer_map == {}

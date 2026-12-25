@@ -7,16 +7,13 @@ services that other processes need to locate.
 Example:
     Registering and looking up processes::
 
-        from pysdl.registry import SdlRegistry
-
-        registry = SdlRegistry()
-
         # Register a service
-        registry.add("database", db_process.pid())
+        system.registry.add("database", db_process.pid())
 
-        # Look up the service
-        db_pid = registry.get("database")
-        await self.output(query, db_pid)
+        # Look up the service from another process
+        db_pid = self._system.registry.get("database")
+        if db_pid is not None:
+            await self.output(query, db_pid)
 """
 
 from __future__ import annotations
@@ -25,70 +22,45 @@ from typing import Any
 
 
 class SdlRegistry:
-    """Singleton registry for mapping names to process IDs.
+    """Maps names to process IDs or other values.
 
-    Provides a global name-to-PID mapping for locating well-known services
-    and processes by symbolic name. The registry is implemented as a singleton
-    to ensure all processes share the same registry.
-
-    Typical use cases:
-        - Registering singleton services (database, logger, config)
-        - Looking up well-known processes by name
-        - Service discovery
-
-    Class Attributes:
-        _instance: Singleton instance (private class variable).
-        _registry: Internal name-to-value mapping (private class variable).
-
-    Note:
-        This class uses instance methods but maintains singleton state through
-        class variables. The __new__ pattern ensures only one instance exists.
-        For consistency with logger/id_generator patterns in this codebase,
-        consider using class methods instead of instance methods.
+    Each system has its own registry, available as system.registry, or as
+    self._system.registry inside a process.
     """
 
-    # Class variables (use single underscore for consistency with logger/id_generator)
-    _instance: SdlRegistry | None = None
-    _registry: dict[str, Any] = {}
-
-    def __new__(cls) -> SdlRegistry:
-        """Create or return the singleton instance.
-
-        Returns:
-            The singleton SdlRegistry instance.
-        """
-        if cls._instance is None:
-            cls._instance = object.__new__(cls)
-        return cls._instance
+    def __init__(self) -> None:
+        self._registry: dict[str, Any] = {}
 
     def add(self, key: str, value: Any) -> None:
-        """Add or update a key-value pair in the registry.
+        """Add a value under a name, replacing any existing one.
 
         Args:
             key: The name to register.
             value: The value to associate with the name (typically a PID).
-
-        Example:
-            >>> registry = SdlRegistry()
-            >>> registry.add("database", "DbProcess(1.0)")
         """
         self._registry[key] = value
 
-    def get(self, key: str) -> Any:
-        """Retrieve a value from the registry.
+    def get(self, key: str) -> Any | None:
+        """Look up a name.
 
         Args:
             key: The name to look up.
 
         Returns:
-            The value associated with the key.
-
-        Raises:
-            KeyError: If the key is not found in the registry.
-
-        Example:
-            >>> registry = SdlRegistry()
-            >>> registry.add("database", "DbProcess(1.0)")
-            >>> pid = registry.get("database")
+            The registered value, or None if the name is not registered.
         """
-        return self._registry[key]
+        return self._registry.get(key)
+
+    def remove(self, key: str) -> bool:
+        """Remove a name.
+
+        Args:
+            key: The name to remove.
+
+        Returns:
+            True if the name was registered, False otherwise.
+        """
+        if key not in self._registry:
+            return False
+        del self._registry[key]
+        return True

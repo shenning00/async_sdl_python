@@ -101,7 +101,7 @@ class TestSdlSystem:
     async def test_system_enqueue_signal(self, sdl_system) -> None:
         """Test enqueueing a signal."""
         signal = SdlSignal.create()
-        await sdl_system.enqueue(signal)
+        await sdl_system._enqueue(signal)
 
         assert not sdl_system._get_queue().empty()
 
@@ -262,9 +262,9 @@ class TestSdlSystem:
     async def test_system_get_next_signal_returns_signal(self, sdl_system) -> None:
         """Test getting next signal when available."""
         signal = SdlSignal.create()
-        await sdl_system.enqueue(signal)
+        await sdl_system._enqueue(signal)
 
-        retrieved = await sdl_system.get_next_signal()
+        retrieved = await sdl_system._get_next_signal()
         assert retrieved is signal
 
     @pytest.mark.asyncio
@@ -276,12 +276,12 @@ class TestSdlSystem:
         timer = SdlTimer.create()
         timer.set_src(process.pid())
         timer.set_dst(process.pid())
-        timer.start(1000)  # 1 second
+        timer._start(1000)  # 1 second
 
         sdl_system.start_timer(timer)
 
         # Expire timer by advancing time past duration
-        await sdl_system.expire(2000)
+        await sdl_system._expire(2000)
 
         # Timer should be removed after expiry
         assert process.pid() not in sdl_system.timer_map
@@ -302,18 +302,18 @@ class TestSdlSystem:
         timer1 = Timer1.create()
         timer1.set_src(process.pid())
         timer1.set_dst(process.pid())
-        timer1.start(1000)
+        timer1._start(1000)
 
         timer2 = Timer2.create()
         timer2.set_src(process.pid())
         timer2.set_dst(process.pid())
-        timer2.start(5000)
+        timer2._start(5000)
 
         sdl_system.start_timer(timer1)
         sdl_system.start_timer(timer2)
 
         # Advance to 2 seconds - only timer1 should expire
-        await sdl_system.expire(2000)
+        await sdl_system._expire(2000)
 
         assert timer2 in sdl_system.timer_map[process.pid()]
         assert timer1 not in sdl_system.timer_map[process.pid()]
@@ -327,7 +327,7 @@ class TestSdlSystem:
         timer = SdlTimer.create()
         timer.set_src(process.pid())
         timer.set_dst(process.pid())
-        timer.start(1000)
+        timer._start(1000)
 
         sdl_system.start_timer(timer)
 
@@ -336,7 +336,7 @@ class TestSdlSystem:
         while not queue.empty():
             queue.get_nowait()
 
-        await sdl_system.expire(2000)
+        await sdl_system._expire(2000)
 
         # Timer signal should be in queue
         assert not queue.empty()
@@ -377,7 +377,7 @@ class TestSdlSystem:
 
         await sdl_system.output(signal)
 
-        assert await sdl_system.get_next_signal() is signal
+        assert await sdl_system._get_next_signal() is signal
 
     def test_system_timer_map_isolation(self, sdl_system) -> None:
         """Test that timer map isolates timers by PID."""
