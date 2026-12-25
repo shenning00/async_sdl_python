@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pysdl.id_generator import SdlIdGenerator
+
+if TYPE_CHECKING:
+    from pysdl.process import SdlProcess
 
 T = TypeVar("T", bound="SdlSignal")
 
@@ -28,6 +31,10 @@ class SdlSignal:
 
     # Class variable (shared across all instances of this signal type)
     _id: int | None = None
+
+    # The process this was queued for. A PID alone is not enough, because a
+    # singleton that is stopped and created again keeps its PID
+    _receiver: SdlProcess | None = None
 
     @classmethod
     def id(cls) -> int:

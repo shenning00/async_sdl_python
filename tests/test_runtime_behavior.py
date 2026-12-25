@@ -103,7 +103,7 @@ class TestTimers:
     async def test_relative_delay_is_respected(
         self, system: SdlSystem, worker: Worker
     ) -> None:
-        with patch("pysdl.process.time", return_value=1000.0):
+        with patch("pysdl.process.monotonic", return_value=1000.0):
             worker.start_timer(Tick.create(), delay=0.25)
 
         await system._expire(1_000_249)
@@ -237,6 +237,7 @@ class TestMainLoop:
                 raise failures.pop()
             return await original(*args)
 
+        worker.start_timer(Tick, delay=60)  # timers are only checked if there are any
         await worker.output(Message.create(1), worker)
         await worker.output(Message.create(2), worker)
         with patch.object(system, method, fail_once):
@@ -246,8 +247,9 @@ class TestMainLoop:
         assert logged in caplog.text
 
     async def test_keyboard_interrupt_stops(
-        self, system: SdlSystem, caplog: pytest.LogCaptureFixture
+        self, system: SdlSystem, worker: Worker, caplog: pytest.LogCaptureFixture
     ) -> None:
+        worker.start_timer(Tick, delay=60)  # timers are only checked if there are any
         await system._enqueue(Message.create())
         with patch.object(system, "_expire", side_effect=KeyboardInterrupt):
             assert await system.run() is True
@@ -313,13 +315,6 @@ class TestLogOutput:
     ) -> None:
         assert system.register(worker) is False
         assert f"Process {worker.pid()} already registered" in caplog.text
-
-    async def test_saved_signal_failure_is_reported(
-        self, system: SdlSystem, worker: Worker, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        await worker.save_signal(Message.create())  # never sent: no destination
-        await worker.next_state(SdlState("next"))
-        assert "Failed to send saved signal" in caplog.text
 
     async def test_queue_failures_are_reported(
         self, system: SdlSystem, worker: Worker, caplog: pytest.LogCaptureFixture

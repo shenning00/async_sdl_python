@@ -27,10 +27,12 @@ PySDL provides a clean, type-safe framework for building applications based on t
 
 ### Installation
 
-**Using pip** (when published to PyPI):
+**Using pip**:
 ```bash
-pip install pysdl
+pip install git+https://github.com/shenning00/async_sdl_python.git
 ```
+
+> **Note:** This project is not on PyPI. The package named `pysdl` there is unrelated.
 
 **From source**:
 ```bash
@@ -95,7 +97,7 @@ class Game(SdlProcess):
     async def receive(self, signal):
         print(f"{self.pid()} received ping {signal.data}")
         if signal.data >= 5:
-            self._system.stop()
+            self.system.stop()
         else:
             await self.output(Ping.create(signal.data + 1), self.player)
 

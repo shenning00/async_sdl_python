@@ -295,7 +295,7 @@ async def done_handler(self, signal):
 # SOLUTION
 async def done_handler(self, signal):
     SdlLogger.info("Work complete, stopping system")
-    self._system.stop()
+    self.system.stop()
 ```
 
 #### 3. Relying on `run()` to stop the event loop
@@ -370,14 +370,14 @@ async def handler(self, signal):
 
 ```python
 # Check what processes are registered
-SdlLogger.info(f"Registered processes: {list(self._system.proc_map.keys())}")
+SdlLogger.info(f"Registered processes: {list(self.system.proc_map.keys())}")
 ```
 
 ### Inspect Timer Map
 
 ```python
 # Check active timers
-SdlLogger.info(f"Active timers: {self._system.timer_map}")
+SdlLogger.info(f"Active timers: {self.system.timer_map}")
 ```
 
 ### Verify State Machine
@@ -722,7 +722,7 @@ await self.output(MessageSignal.create(data="message"), pid)
 **Solution:**
 ```python
 # Check if process exists before sending
-if dst_pid in self._system.proc_map:
+if dst_pid in self.system.proc_map:
     await self.output(signal, dst_pid)
 else:
     SdlLogger.warning(f"Process {dst_pid} not found")

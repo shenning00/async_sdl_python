@@ -8,7 +8,7 @@ import copy
 import inspect
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
-from time import time
+from time import monotonic
 from typing import Any, TypeVar
 
 from pysdl.exceptions import (
@@ -49,6 +49,9 @@ class SdlProcess:
     # Class variables (shared across all instances of this process type)
     _id: int | None = None
     _instance_count: int = 0
+
+    # True once the process is unregistered from its system
+    _terminated: bool = False
 
     @classmethod
     async def create(
@@ -143,6 +146,11 @@ class SdlProcess:
     def build_pid(cls, instance: int) -> str:
         return f"{cls.__name__}({cls.id()}.{instance})"
 
+    @property
+    def system(self) -> SdlSystem:
+        """The system this process belongs to."""
+        return self._system
+
     def set_parent(self, parent: str) -> None:
         self._parent = parent
 
@@ -177,6 +185,9 @@ class SdlProcess:
     async def next_state(self, state: SdlState) -> None:
         """Transition to a new state.
 
+        Saved signals are handled next, in the order they were saved, before any
+        signal that is still waiting.
+
         Args:
             state: The new state to transition to
 
@@ -195,14 +206,7 @@ class SdlProcess:
             SdlLogger.state(self, self._state, state)
             self._state = state
             saved, self._save_signals = self._save_signals, []
-            for signal in saved:
-                try:
-                    # Bypass self.output() to keep the original sender
-                    await self._system.output(signal)
-                except Exception as e:
-                    SdlLogger.warning(
-                        f"Failed to send saved signal {signal} in {self.pid()}: {e}"
-                    )
+            self._system._requeue(self, saved)
 
     async def spawn(self, process_type: type[T], config_data: Any | None = None) -> T:
         """Create a child of this process in the same system.
@@ -265,11 +269,13 @@ class SdlProcess:
     ) -> TimerT:
         """Start a timer, restarting it if it is already running.
 
-        Exactly one of delay and at must be given.
+        Exactly one of delay and at must be given. Does nothing except log a
+        warning if the process has been terminated.
 
         Args:
             timer: The timer to start, or a timer class to create one from
-            delay: Time from now, in seconds or as a timedelta
+            delay: Time from now, in seconds or as a timedelta. Changes to the
+                system clock do not affect it
             at: Time at which the timer should expire. A datetime without a
                 timezone is in local time. The timer expires at once if it is past
 
@@ -287,7 +293,7 @@ class SdlProcess:
             raise TimerError(str(timer), "Give exactly one of delay and at")
 
         if at is not None:
-            self._start_timer_at(timer, at.timestamp() * 1000)
+            self._start_timer_at(timer, at.timestamp() * 1000, wall_clock=True)
             return timer
 
         if isinstance(delay, timedelta):
@@ -297,7 +303,7 @@ class SdlProcess:
             raise TimerError(
                 str(timer), f"Timer duration cannot be negative: {delay_msec}ms"
             )
-        self._start_timer_at(timer, time() * 1000 + delay_msec)
+        self._start_timer_at(timer, monotonic() * 1000 + delay_msec)
         return timer
 
     @staticmethod
@@ -305,14 +311,21 @@ class SdlProcess:
         if not isinstance(timer, SdlTimer):
             raise ValidationError("timer", "timer must be an instance of SdlTimer")
 
-    def _start_timer_at(self, timer: SdlTimer, epoch_msec: float) -> None:
+    def _start_timer_at(
+        self, timer: SdlTimer, msec: float, *, wall_clock: bool = False
+    ) -> None:
         timer.set_dst(self.pid())
         timer.set_src(self.pid())
-        timer._start(round(epoch_msec))
+        timer._start(round(msec), wall_clock=wall_clock)
+        if self._terminated:
+            SdlLogger.warning(f"Timer {timer} not started: process has terminated")
+            return
         self._system.start_timer(timer)
 
     def stop_timer(self, timer: SdlTimer) -> None:
         """Stop a timer.
+
+        Also cancels its expiry if that is queued, or saved with save_signal().
 
         Args:
             timer: The timer to stop
@@ -335,9 +348,16 @@ class SdlProcess:
         """Ask the process to stop by sending it SdlStoppingSignal.
 
         If the process has no handler for SdlStoppingSignal in any state, it is
-        stopped when the signal is processed. Otherwise the handler is
-        responsible for calling terminate().
+        stopped when the signal is processed, even if it has a catch-all
+        SdlStarSignal handler. Otherwise the handler is responsible for calling
+        terminate().
+
+        Does nothing if another process has taken this one's place, as when a
+        singleton was terminated and created again.
         """
+        if self._system.proc_map.get(self.pid(), self) is not self:
+            SdlLogger.warning(f"Process {self.pid()} has already been replaced")
+            return
         await self.output(SdlStoppingSignal.create(), self.pid())
 
     def terminate(self) -> None:
@@ -425,6 +445,9 @@ class SdlProcess:
         3. Star signal (specific state, any signal)
         4. Double star (any state, any signal)
 
+        SdlStoppingSignal must be handled by name. If no state does, the process is
+        stopped rather than leaving the signal to a star signal handler.
+
         Args:
             signal: The signal to find a handler for
 
@@ -437,13 +460,12 @@ class SdlProcess:
         if signal is None:
             raise ValidationError("signal", "Cannot lookup transition for None signal")
 
-        found = self._FSM.find(self.current_state(), signal.id())
-        if (
-            found is None
-            and isinstance(signal, SdlStoppingSignal)
-            and not self._FSM.handles(SdlStoppingSignal)
+        if isinstance(signal, SdlStoppingSignal) and not self._FSM.handles(
+            SdlStoppingSignal
         ):
             return self._default_stop
+
+        found = self._FSM.find(self.current_state(), signal.id())
 
         # Every process gets a start signal, but not all of them need it
         if found is None and not isinstance(signal, SdlStartSignal):
@@ -470,9 +492,17 @@ class SdlProcess:
         if not isinstance(signal, SdlSignal):
             raise ValidationError("signal", "signal must be an instance of SdlSignal")
 
+        signal._receiver = self
         await self._system._enqueue(signal)
 
     async def save_signal(self, signal: SdlSignal) -> None:
+        """Keep a signal until the next change of state, and handle it then.
+
+        Args:
+            signal: The signal to save
+        """
+        if isinstance(signal, SdlTimer) and signal.src() == self.pid():
+            self._system._track_expiry(self, signal)
         self._save_signals.append(signal)
 
 

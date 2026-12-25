@@ -108,7 +108,7 @@ class ProcessInit(SdlProcess):
     async def shutdown_timer_ShutdownTimer(self, _: SdlSignal) -> None:
         """handle shtudown timer"""
         SdlLogger.info("Received shutdown timer...stopping SdlSystem.")
-        self._system.stop()
+        self.system.stop()
 
     def _init_state_machine(self) -> None:
         """initialize state machine"""

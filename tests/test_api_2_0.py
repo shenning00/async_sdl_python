@@ -89,7 +89,7 @@ class TestStartTimer:
         self, system: SdlSystem, arguments: Any, expected_msec: int
     ) -> None:
         worker = await Worker.create(None, system=system)
-        with patch("pysdl.process.time", return_value=NOW):
+        with patch("pysdl.process.monotonic", return_value=NOW):
             worker.start_timer(Tick.create(), **arguments)
         due = int(NOW * 1000) + expected_msec
 

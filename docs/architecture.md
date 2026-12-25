@@ -217,7 +217,7 @@ async def start_StartSignal(self, signal):
 **Key points:**
 
 - State transitions are logged automatically
-- Saved signals are re-delivered in the new state
+- Saved signals are re-delivered in the new state, before signals that arrived later
 - Only one state is active at a time
 - State transitions are immediate (not queued)
 
@@ -296,7 +296,7 @@ Every `SdlSignal` contains:
 
 The system uses a single central queue with `asyncio.Queue` (async-native):
 
-- **FIFO ordering**: Signals processed in order received
+- **FIFO ordering**: Signals processed in order received. Saved signals go back to the front
 - **Async-native**: Integrates seamlessly with asyncio event loop
 - **Lazy initialization**: Queue created in `_get_queue()` to ensure proper event loop context
 - **Non-blocking**: Uses `await queue.get()` for async signal retrieval
@@ -311,7 +311,7 @@ The system uses a single central queue with `asyncio.Queue` (async-native):
 
 **Not guaranteed:**
 
-- Delivery if destination process stops before signal is processed
+- Delivery if destination process stops before signal is processed, even if a singleton with the same PID replaces it
 - Delivery if destination doesn't have a handler (signal dropped with warning)
 
 ## Timer System
@@ -363,14 +363,17 @@ Active timers can be inspected with `timer_map: Dict[str, List[SdlTimer]]`:
 - **Value**: List of active timers for that process
 - **Multiple timers**: Same process can have multiple concurrent timers
 - **Automatic cleanup**: Entry removed when timer list becomes empty
-- **Read-only**: `timer_map` is a copy. Internally, timers are stored by class and `appcorr`, so starting and stopping one takes the same time however many there are
+- **Read-only**: `timer_map` is a copy. Internally, timers are stored by class and `appcorr`, so looking one up takes the same time however many there are
+- **Ordering**: A heap for each clock (`delay` and `at`) gives the next timer to expire. Starting or expiring a timer is O(log n). Stopped timers are cleared from the heap in batches
 
 ### Timer Precision
 
 - **Resolution**: Milliseconds
+- **Clock**: `delay` uses the monotonic clock, so changes to the system clock do not affect it. `at` uses the system clock. The monotonic clock may pause while the computer is asleep
 - **Accuracy**: Depends on event loop iteration frequency
 - **Drift**: Minimal for short timers, can accumulate for long-running systems
 - **Expiry check**: Performed when the earliest timer is due
+- **Order**: If several timers are overdue, the most overdue is delivered first. Timers due at the same time are delivered in the order they were started
 
 ### Timer Operations
 
@@ -641,11 +644,7 @@ Signals are garbage collected after:
    - **Impact**: Can become bottleneck at high throughput
    - **Mitigation**: Keep handlers fast
 
-2. **Linear timer check**: All timers checked each iteration
-   - **Impact**: O(n) complexity for n timers
-   - **Mitigation**: Use timers sparingly
-
-3. **Synchronous handler execution**: Handlers execute serially
+2. **Synchronous handler execution**: Handlers execute serially
    - **Impact**: Slow handler blocks others
    - **Mitigation**: Delegate heavy work
 
@@ -653,10 +652,9 @@ Signals are garbage collected after:
 
 Future optimizations:
 
-1. **Priority queue for timers**: O(log n) expiry checks
-2. **Multiple queues**: Per-process or priority-based queues
-3. **Batch processing**: Process multiple signals per iteration
-4. **Async timer checks**: Separate timer expiry task
+1. **Multiple queues**: Per-process or priority-based queues
+2. **Batch processing**: Process multiple signals per iteration
+3. **Async timer checks**: Separate timer expiry task
 
 ## Extensibility Points
 

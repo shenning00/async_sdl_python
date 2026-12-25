@@ -109,10 +109,10 @@ Before submitting, ensure your code passes all quality checks:
 mypy pysdl/
 
 # Code formatting (auto-formats code)
-black pysdl/ tests/
+ruff format pysdl/ examples/ tests/
 
 # Linting
-pylint pysdl/
+ruff check pysdl/ examples/ tests/
 ```
 
 ### 5. Push and Create Merge Request
@@ -201,26 +201,20 @@ Best practices:
 Use the SdlLogger for framework events:
 
 ```python
-from pysdl.logger import SdlLogger, SdlLogLevel, SdlLogCategory
+from pysdl import SdlLogger
 
-# Log state transitions
-SdlLogger.log(
-    SdlLogLevel.INFO,
-    SdlLogCategory.STATE,
-    f"Process {self.pid()} transitioned to {new_state.name()}"
-)
+# In a process method, these are logged for you:
+SdlLogger.state(self, old_state, new_state)
+SdlLogger.signal("SdlSig", signal, self)
 
-# Log signal routing
-SdlLogger.log(
-    SdlLogLevel.DEBUG,
-    SdlLogCategory.SIGNAL,
-    f"Routing signal {signal.__class__.__name__} from {src} to {dst}"
-)
+# Anything else
+SdlLogger.app(self, "Work item processed")
+SdlLogger.warning(f"Unexpected reply in {self.pid()}")
 ```
 
 Guidelines:
-- Use appropriate log levels (DEBUG, INFO, WARNING, ERROR)
-- Use appropriate categories (STATE, SIGNAL, TIMER, PROCESS, SYSTEM)
+- Use `debug()`, `info()`, `warning()`, or `error()` for general messages
+- Use `state()`, `signal()`, `event()`, or `app()` for messages that `LogCategory` can turn on and off
 - Keep log messages concise and informative
 - Include relevant context (PIDs, signal types, state names)
 - Avoid logging in hot paths unless necessary
@@ -230,35 +224,23 @@ Guidelines:
 Provide clear, actionable error messages:
 
 ```python
-class SdlSignalRoutingError(Exception):
-    """Raised when signal routing fails."""
-    pass
+from pysdl import SdlProcess, ValidationError
 
-class SdlInvalidStateError(Exception):
-    """Raised when an invalid state transition is attempted."""
-    pass
-
-async def route_signal(self, signal: SdlSignal, dst: int) -> None:
-    """Route a signal to a destination process.
+def set_worker(self, worker: SdlProcess) -> None:
+    """Choose the process that does the work.
 
     Raises:
-        SdlSignalRoutingError: If destination process not found.
-        ValueError: If signal or dst is invalid.
+        ValidationError: If worker is not a process.
     """
-    if not isinstance(signal, SdlSignal):
-        raise ValueError(f"Expected SdlSignal, got {type(signal)}")
-
-    if dst not in self._processes:
-        raise SdlSignalRoutingError(
-            f"Cannot route signal: process {dst} not found"
+    if not isinstance(worker, SdlProcess):
+        raise ValidationError(
+            "worker", f"Expected SdlProcess, got {type(worker).__name__}"
         )
-
-    await self._deliver_signal(signal, dst)
+    self.worker = worker
 ```
 
 Best practices:
-- Define custom exception classes for domain-specific errors
-- Inherit from appropriate base exceptions
+- Use the exceptions in `pysdl/exceptions.py`, and derive new ones from `SdlError`
 - Provide descriptive error messages with context
 - Document exceptions in docstrings
 - Validate inputs and fail fast with clear errors
@@ -278,41 +260,47 @@ Organize tests clearly:
 
 ```python
 import pytest
-from pysdl import SdlProcess, SdlSystem, SdlSignal
+
+from pysdl import SdlProcess, SdlSignal, SdlSystem, ValidationError, on, start
 
 
-class TestSdlProcess:
-    """Test suite for SdlProcess."""
+class Greeting(SdlSignal):
+    """Sent to a Greeter."""
+
+
+class Greeter(SdlProcess):
+    """Records what it receives."""
+
+    @on(start, Greeting)
+    async def greet(self, signal):
+        self.greeting = signal.data
+
+
+class TestGreeter:
+    """Test suite for Greeter."""
 
     @pytest.fixture
-    async def system(self):
-        """Create a test system instance."""
+    def system(self):
         return SdlSystem()
 
-    @pytest.fixture
-    async def process(self, system):
-        """Create a test process."""
-        return await TestProcess.create(None, system=system)
+    async def test_creation(self, system):
+        """Test that a process is registered with its system."""
+        greeter = await Greeter.create(None, system=system)
+        assert system.proc_map[greeter.pid()] is greeter
+        assert greeter.system is system
 
-    @pytest.mark.asyncio
-    async def test_process_creation(self, system):
-        """Test that processes are created correctly."""
-        process = await TestProcess.create(None, system=system)
-        assert process.pid() > 0
-        assert process._system is system
+    async def test_greeting(self, system, run_until):
+        """Test that a signal reaches its handler."""
+        greeter = await Greeter.create(None, system=system)
+        await greeter.output(Greeting.create("hello"), greeter)
+        await run_until(system, lambda: hasattr(greeter, "greeting"))
+        assert greeter.greeting == "hello"
 
-    @pytest.mark.asyncio
-    async def test_signal_handling(self, process):
-        """Test that signals are handled correctly."""
-        signal = TestSignal.create()
-        await process.input_signal(signal)
-        # Verify expected behavior
-
-    @pytest.mark.asyncio
-    async def test_invalid_state_transition(self, process):
-        """Test that invalid transitions raise errors."""
-        with pytest.raises(SdlInvalidStateError):
-            await process.next_state(InvalidState())
+    async def test_invalid_state(self, system):
+        """Test that only states are accepted."""
+        greeter = await Greeter.create(None, system=system)
+        with pytest.raises(ValidationError):
+            await greeter.next_state("not a state")
 ```
 
 ### Test Guidelines
@@ -320,7 +308,8 @@ class TestSdlProcess:
 - Use descriptive test names that explain what is being tested
 - One assertion focus per test (can have multiple related assertions)
 - Use fixtures for common setup
-- Test async code with `@pytest.mark.asyncio`
+- Async tests need no marker, because pytest runs in asyncio auto mode
+- Use the `run_until` fixture in `tests/conftest.py` to run a system until a condition holds
 - Mock external dependencies appropriately
 - Test error conditions and exceptions
 - Include integration tests for complex interactions
@@ -354,18 +343,18 @@ pytest -n auto
 
 ### Formatting
 
-We use [Black](https://black.readthedocs.io/) for consistent code formatting:
+We use [Ruff](https://docs.astral.sh/ruff/) for formatting and linting:
 
 ```bash
 # Format all code
-black pysdl/ tests/
+ruff format pysdl/ examples/ tests/
 
 # Check without modifying
-black --check pysdl/ tests/
+ruff format --check pysdl/ examples/ tests/
 ```
 
 Configuration:
-- Line length: 88 characters (Black default)
+- Line length: 88 characters
 - Python version: 3.9+
 
 ### PEP 8 Compliance
@@ -373,7 +362,7 @@ Configuration:
 Follow [PEP 8](https://pep8.org/) style guide:
 
 - Use 4 spaces for indentation
-- Maximum line length: 88 characters (Black enforced)
+- Maximum line length: 88 characters (enforced by the formatter)
 - Use descriptive variable and function names
 - Follow naming conventions:
   - `snake_case` for functions, methods, variables
@@ -497,7 +486,7 @@ When creating a pull request:
    - [ ] Tests added and passing
    - [ ] Documentation updated
    - [ ] Type checking passes (`mypy`)
-   - [ ] Code formatted with Black
+   - [ ] Code formatted with `ruff format`
    - [ ] Linting passes
    - [ ] CHANGELOG.md updated
    - [ ] No breaking changes (or documented in MIGRATION_GUIDE.md)

@@ -22,8 +22,10 @@ class SdlTimer(SdlSignal):
     Attributes:
         _id: Unique class-level timer ID (inherited from SdlSignal).
         _appcorr: Application correlator for distinguishing timer instances.
-        _duration: Timer duration in milliseconds.
-        _expiry: Expiry timestamp in milliseconds.
+        _duration: Time at which the timer is due, in milliseconds.
+        _expiry: Time when the timer was last checked, in milliseconds.
+        _wall_clock: True if these times are since the epoch, False if they are on
+            the monotonic clock.
         _cancelled: True if stopped after expiring but before being handled.
         _active_as: Process ID and key under which the timer was last started.
         data: Optional data payload carried by the timer signal.
@@ -33,6 +35,7 @@ class SdlTimer(SdlSignal):
     _appcorr: int
     _duration: int
     _expiry: int
+    _wall_clock: bool
     _cancelled: bool
     _active_as: tuple[str, tuple[int, int]] | None
 
@@ -47,6 +50,7 @@ class SdlTimer(SdlSignal):
         self._appcorr = 0
         self._duration = 0
         self._expiry = 0
+        self._wall_clock = False
         self._cancelled = False
         self._active_as = None
         self.data = data
@@ -101,13 +105,16 @@ class SdlTimer(SdlSignal):
         """
         self._appcorr = _appcorr
 
-    def _start(self, msec: int) -> None:
-        """Start the timer with specified duration.
+    def _start(self, msec: int, *, wall_clock: bool = False) -> None:
+        """Set the time at which the timer is due.
 
         Args:
-            msec: Duration in milliseconds.
+            msec: Time in milliseconds.
+            wall_clock: True if msec is since the epoch, False if it is on the
+                monotonic clock.
         """
         self._duration = msec
+        self._wall_clock = wall_clock
         self._expiry = 0
 
     def _expired(self) -> bool:
