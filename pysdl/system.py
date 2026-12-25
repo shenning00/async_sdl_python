@@ -57,6 +57,10 @@ _MAX_SLEEP = 1.0
 # Shortest sleep while a timer is due, so that one that fails cannot use all CPU time
 _MIN_SLEEP = 0.001
 
+# Longest time in seconds to handle signals before letting other asyncio tasks run.
+# Yielding takes about as long as handling a signal, so doing it after each is slow.
+_MAX_BUSY = 0.001
+
 
 class _SignalQueue(asyncio.Queue["SdlSignal"]):
     """A queue that can also be added to at the front.
@@ -567,6 +571,8 @@ class SdlSystem:
         """Main event loop for this SDL system instance.
 
         Processes signals from the queue and handles timer expiration.
+        Other asyncio tasks run whenever it is idle, and at least about once per
+        millisecond while it is busy, unless a handler takes longer than that.
         Continues running until stop() is called. The asyncio event loop is left
         running, and run() can be called again afterwards.
 
@@ -588,6 +594,7 @@ class SdlSystem:
     async def _run_until_stopped(
         self, loop: asyncio.AbstractEventLoop, wakeup: asyncio.Event
     ) -> bool:
+        yield_at = monotonic() + _MAX_BUSY
         while True:
             try:
                 await self._wait_for_work(loop, wakeup)
@@ -620,7 +627,9 @@ class SdlSystem:
                     return True
 
                 # Allow other async runners to run
-                await asyncio.sleep(0)
+                if monotonic() >= yield_at:
+                    await asyncio.sleep(0)
+                    yield_at = monotonic() + _MAX_BUSY
 
             except QueueError as e:
                 SdlLogger.warning(f"Queue error in main loop: {e}")

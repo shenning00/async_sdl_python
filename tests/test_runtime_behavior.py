@@ -261,17 +261,18 @@ class TestMainLoop:
     async def test_busy_system_lets_other_tasks_run(
         self, system: SdlSystem, worker: Worker, run_until: Any
     ) -> None:
-        for _ in range(200):
+        count = 5000  # Takes much longer than the system runs without yielding
+        for _ in range(count):
             await worker.output(Message.create(), worker)
         seen: list[int] = []
 
         def condition() -> bool:
             seen.append(len(worker.received))
-            return len(worker.received) == 200
+            return len(worker.received) == count
 
         await run_until(system, condition)
 
-        assert any(0 < count < 200 for count in seen)
+        assert any(0 < handled < count for handled in seen)
 
 
 class TestLogOutput:

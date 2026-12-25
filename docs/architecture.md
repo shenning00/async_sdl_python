@@ -417,8 +417,9 @@ async def run():
         if _stop:
             return True
 
-        # 5. Yield to other tasks
-        await asyncio.sleep(0)
+        # 5. Yield to other tasks, if it has been a millisecond
+        if time_since_last_yield() >= 0.001:
+            await asyncio.sleep(0)
 ```
 
 ### Loop Phases
@@ -429,7 +430,7 @@ Each iteration consists of:
 2. **Signal Processing**: Dequeue and handle one signal
 3. **Timer Expiry**: Deliver expired timers
 4. **Stop Check**: Check for system shutdown
-5. **Yield**: Allow other asyncio tasks to run
+5. **Yield**: Allow other asyncio tasks to run, about once per millisecond while there are signals to handle. Yielding after every signal would take about as long as handling them
 
 An idle system wakes up at least once a second, so that it notices changes to the system clock.
 

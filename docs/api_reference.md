@@ -233,7 +233,7 @@ Run the main event loop.
 **Behavior:**
 - Processes signals from queue
 - Checks for timer expiries
-- Yields to other async tasks
+- Yields to other asyncio tasks when idle, and about once per millisecond while busy
 - Stops when `SdlSystem.stop()` is called
 
 **Example:**

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -118,3 +120,28 @@ class TestTransitions:
         }
         assert derived._lookup_transition(Slotted.create()) == derived.slotted
         assert derived._lookup_transition(Plain.create()) == derived.plain
+
+
+class TestYielding:
+    @pytest.mark.parametrize(("max_busy", "yields"), [(0, True), (60, False)])
+    async def test_other_tasks_run_when_the_time_is_up(
+        self, *, max_busy: float, yields: bool
+    ) -> None:
+        system = SdlSystem()
+        process = await Base.create(None, system=system)
+        for _ in range(20):
+            await process.output(Plain.create(), process)
+        seen: list[int] = []
+
+        async def watch() -> None:
+            while process.count < 20:
+                seen.append(process.count)
+                await asyncio.sleep(0)
+            system.stop()
+
+        with patch("pysdl.system._MAX_BUSY", max_busy):
+            watcher = asyncio.create_task(watch())
+            await asyncio.wait_for(system.run(), 5)
+        await watcher
+
+        assert any(0 < count < 20 for count in seen) is yields

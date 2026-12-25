@@ -65,6 +65,8 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 
 ### Changed
 - Messages are handled faster, and running timers no longer slow them down
+- A busy system lets other asyncio tasks run about once per millisecond, instead of after
+  every signal
 - `@on` transitions are collected once per class, when its first process is created
 - Creating a process is faster, and stopping one no longer takes longer in proportion to
   the number of names in the registry
