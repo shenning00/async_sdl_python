@@ -12,6 +12,7 @@ import copy
 import inspect
 from collections import deque
 from collections.abc import Callable
+from heapq import heapify, heappop, heappush
 from time import monotonic, time
 from typing import TYPE_CHECKING
 
@@ -35,6 +36,13 @@ ErrorHook = Callable[["SdlProcess", "SdlSignal", Exception], object]
 
 # Active or queued timers by process ID, then by timer class ID and appcorr
 _TimerMap = dict[str, dict[tuple[int, int], SdlTimer]]
+
+# When a timer is due, a number that increases with each start, the _active_as of
+# that start, and the timer. The number is unique, so timers are never compared
+_TimerEntry = tuple[int, int, tuple[str, tuple[int, int]], SdlTimer]
+
+# Smallest heap of timers worth clearing of entries that are no longer active
+_MIN_COMPACT = 64
 
 # Longest time in seconds to sleep without checking for work. Signals, timers, and
 # stop() wake the system at once. This is for what cannot: changes to the system
@@ -79,9 +87,11 @@ class SdlSystem:
         on_error: Called when a signal handler raises an exception.
         _timers: Active timers.
         _queued_timers: Expired timers not yet handled.
-        _next_due: No active timer expires before this time, in milliseconds. There
-            is one time for timers on the wall clock (True) and one for those on the
-            monotonic clock (False), or none if there are no such timers.
+        _heaps: Timers ordered by when they are due, one heap for the monotonic
+            clock (False) and one for the wall clock (True). Stopped timers stay
+            until they are due or the heap is compacted.
+        _compact_at: Size at which each heap is next compacted.
+        _starts: Number of timers started so far.
         _queue: Asyncio queue for signal delivery (created lazily).
         _stop: Flag to stop the event loop.
         _wakeup: Set to end the sleep of an idle system. None if not running.
@@ -102,7 +112,9 @@ class SdlSystem:
         self.proc_map: dict[str, SdlProcess] = {}
         self._timers: _TimerMap = {}
         self._queued_timers: _TimerMap = {}
-        self._next_due: dict[bool, int] = {}
+        self._heaps: dict[bool, list[_TimerEntry]] = {False: [], True: []}
+        self._compact_at = {False: _MIN_COMPACT, True: _MIN_COMPACT}
+        self._starts = 0
         self._queue: _SignalQueue | None = None
         self._stop: bool = False
         self._wakeup: asyncio.Event | None = None
@@ -343,10 +355,28 @@ class SdlSystem:
         self._timers.setdefault(pid, {})[key] = timer
         timer._active_as = (pid, key)
 
-        next_due = self._next_due.get(timer._wall_clock)
-        if next_due is None or timer._duration < next_due:
-            self._next_due[timer._wall_clock] = timer._duration
+        clock = timer._wall_clock
+        heap = self._heaps[clock]
+        if len(heap) >= self._compact_at[clock]:
+            # Waiting for the heap to double keeps the average cost per start low
+            heap[:] = filter(self._is_active, heap)
+            heapify(heap)
+            self._compact_at[clock] = max(_MIN_COMPACT, 2 * len(heap))
+
+        self._starts += 1
+        entry = (timer._duration, self._starts, timer._active_as, timer)
+        heappush(heap, entry)
+        if heap[0] is entry:
             self._wake()
+
+    def _is_active(self, entry: _TimerEntry) -> bool:
+        """Check that a timer has not been stopped or restarted since this entry."""
+        _, _, active_as, timer = entry
+        pid, key = active_as
+        return (
+            timer._active_as is active_as
+            and self._timers.get(pid, {}).get(key) is timer
+        )
 
     def stop_timer(self, timer: SdlTimer | None) -> bool:
         """Stop a timer in this system instance.
@@ -517,7 +547,10 @@ class SdlSystem:
 
                 # Check for timer expiries
                 try:
-                    await self._expire(round(monotonic() * 1000), round(time() * 1000))
+                    if self._timers:
+                        await self._expire(
+                            round(monotonic() * 1000), round(time() * 1000)
+                        )
                 except Exception as e:
                     SdlLogger.warning(f"Error processing timer expiration: {e}")
 
@@ -551,8 +584,12 @@ class SdlSystem:
             return
 
         seconds = _MAX_SLEEP
-        for wall_clock, due in self._next_due.items():
-            until_due = due / 1000 - (time() if wall_clock else monotonic())
+        for wall_clock, heap in self._heaps.items():
+            while heap and not self._is_active(heap[0]):
+                heappop(heap)
+            if not heap:
+                continue
+            until_due = heap[0][0] / 1000 - (time() if wall_clock else monotonic())
             seconds = min(seconds, max(until_due, _MIN_SLEEP))
 
         alarm = loop.call_later(seconds, wakeup.set)
@@ -579,8 +616,8 @@ class SdlSystem:
     async def _expire(self, msec: int, wall_msec: int | None = None) -> None:
         """Process timer expirations for this system instance.
 
-        Delivers expired timer signals, and removes the timers. Does nothing until
-        the earliest timer is due.
+        Delivers expired timer signals, the most overdue first, and removes the
+        timers. Does nothing until the earliest timer is due.
 
         Args:
             msec: Current time on the monotonic clock, in milliseconds
@@ -590,22 +627,34 @@ class SdlSystem:
         Raises:
             TimerError: If timer processing fails critically
         """
-        now = {False: msec, True: msec if wall_msec is None else wall_msec}
-        if all(now[clock] < due for clock, due in self._next_due.items()):
+        # How far each timer is from being due (zero or less), its start number, and
+        # its entry. Sorting by that puts timers from both clocks in one order
+        overdue: list[tuple[int, int, _TimerEntry]] = []
+        for heap, now in (
+            (self._heaps[False], msec),
+            (self._heaps[True], msec if wall_msec is None else wall_msec),
+        ):
+            while heap and heap[0][0] <= now:
+                entry = heappop(heap)
+                if self._is_active(entry):
+                    overdue.append((entry[0] - now, entry[1], entry))
+        if not overdue:
             return
+        overdue.sort()
 
         expired: list[tuple[str, SdlTimer]] = []
 
-        for pid, timers in self._timers.items():
-            for timer in timers.values():
-                try:
-                    timer._expire(now[timer._wall_clock])
-                    if timer._expired():
-                        expired.append((pid, timer))
-                except Exception as e:
-                    SdlLogger.warning(
-                        f"Error checking timer expiration for {timer}: {e}"
-                    )
+        for lateness, _, entry in overdue:
+            due, _, (pid, _), timer = entry
+            try:
+                timer._expire(due - lateness)
+                if timer._expired():
+                    expired.append((pid, timer))
+                    continue
+            except Exception as e:
+                SdlLogger.warning(f"Error checking timer expiration for {timer}: {e}")
+            # Still active, so try again later
+            heappush(self._heaps[timer._wall_clock], entry)
 
         for pid, timer in expired:
             try:
@@ -623,15 +672,3 @@ class SdlSystem:
                     self._queued_timers.setdefault(pid, {})[key] = fired
             except Exception as e:
                 SdlLogger.warning(f"Failed to deliver expired timer {timer}: {e}")
-
-        # One pass for each clock is faster than sorting timers by clock in a loop
-        self._next_due = {}
-        for clock in (False, True):
-            dues = [
-                timer._duration
-                for timers in self._timers.values()
-                for timer in timers.values()
-                if timer._wall_clock is clock
-            ]
-            if dues:
-                self._next_due[clock] = min(dues)

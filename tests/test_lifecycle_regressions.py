@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import random
+import sys
 from datetime import datetime, timedelta, timezone
 from time import time
 from typing import Any
@@ -221,3 +223,127 @@ class TestClockChange:
         assert system.timer_map == {process.pid(): [by_date]}
         await system._expire(105_000, due_msec)
         assert system.timer_map == {}
+
+
+class TestTimerOrder:
+    @staticmethod
+    def numbers(process: CatchAll) -> list[int]:
+        return [s.appcorr() for s in process.received if isinstance(s, SdlTimer)]
+
+    @staticmethod
+    def tick(number: int) -> Tick:
+        timer = Tick.create()
+        timer.set_appcorr(number)
+        return timer
+
+    async def test_overdue_timers_expire_in_due_order(self, system: SdlSystem) -> None:
+        first = await CatchAll.create(None, system=system)
+        second = await CatchAll.create(None, system=system)
+        order: list[int] = []
+        with patch("pysdl.process.monotonic", return_value=100.0):
+            for number in (5, 1, 4, 2, 3):
+                process = first if number % 2 else second
+                process.start_timer(self.tick(number), delay=number)
+        await drain(system)
+
+        await system._expire(200_000)
+        while not system._get_queue().empty():
+            signal = await system._get_next_signal()
+            assert isinstance(signal, Tick)
+            order.append(signal.appcorr())
+        assert order == [1, 2, 3, 4, 5]
+
+    async def test_timers_due_together_expire_in_start_order(
+        self, system: SdlSystem
+    ) -> None:
+        process = await CatchAll.create(None, system=system)
+        with patch("pysdl.process.monotonic", return_value=100.0):
+            for number in (3, 1, 2):
+                process.start_timer(self.tick(number), delay=1)
+        await system._expire(101_000)
+        await drain(system)
+        assert self.numbers(process) == [3, 1, 2]
+
+    async def test_both_clocks_share_one_order(self, system: SdlSystem) -> None:
+        process = await CatchAll.create(None, system=system)
+        now = datetime.now(timezone.utc)
+        with patch("pysdl.process.monotonic", return_value=100.0):
+            process.start_timer(self.tick(3), delay=3)
+            process.start_timer(self.tick(2), at=now + timedelta(seconds=2))
+            process.start_timer(self.tick(1), delay=1)
+            process.start_timer(self.tick(4), at=now + timedelta(seconds=4))
+        await system._expire(110_000, round(now.timestamp() * 1000) + 10_000)
+        await drain(system)
+        assert self.numbers(process) == [1, 2, 3, 4]
+
+    async def test_restarted_timer_uses_only_its_new_time(
+        self, system: SdlSystem
+    ) -> None:
+        process = await CatchAll.create(None, system=system)
+        timer = self.tick(1)
+        with patch("pysdl.process.monotonic", return_value=100.0):
+            process.start_timer(timer, delay=1)
+            process.start_timer(timer, delay=9)
+            process.start_timer(self.tick(2), delay=1)
+            process.stop_timer(self.tick(2))
+
+        await system._expire(108_999)
+        await drain(system)
+        assert self.numbers(process) == []
+        await system._expire(109_000)
+        await system._expire(200_000)
+        await drain(system)
+        assert self.numbers(process) == [1]
+
+    async def test_restarting_does_not_use_up_memory(self, system: SdlSystem) -> None:
+        """A watchdog is restarted by every message, long before it is due."""
+        process = await CatchAll.create(None, system=system)
+        others = [process.start_timer(self.tick(n), delay=60) for n in range(1, 101)]
+        for _ in range(5000):
+            process.start_timer(Tick, delay=60)
+
+        assert len(system._heaps[False]) <= 2 * (len(others) + 1)
+        await system._expire(sys.maxsize)
+        await drain(system)
+        assert sorted(self.numbers(process)) == list(range(101))
+
+    async def test_random_operations_match_a_simple_model(
+        self, system: SdlSystem
+    ) -> None:
+        rng = random.Random(1)
+        process = await CatchAll.create(None, system=system)
+        await drain(system)
+        process.received.clear()
+        model: dict[int, tuple[int, int]] = {}
+        expected: list[int] = []
+        now = 100_000
+        for step in range(5000):
+            number, action = rng.randrange(150), rng.random()
+            if action < 0.6:
+                delay = rng.randrange(1000)
+                with patch("pysdl.process.monotonic", return_value=now / 1000):
+                    process.start_timer(self.tick(number), delay=delay / 1000)
+                model[number] = (now + delay, step)
+            elif action < 0.8:
+                process.stop_timer(self.tick(number))
+                model.pop(number, None)
+            else:
+                now += rng.randrange(100)
+                await system._expire(now)
+                await drain(system)
+                due = sorted((v, k) for k, v in model.items() if v[0] <= now)
+                expected += [k for _, k in due]
+                for _, k in due:
+                    del model[k]
+        assert len(expected) > 100
+        assert self.numbers(process) == expected
+
+    async def test_stopped_timer_does_not_delay_the_next_one(
+        self, system: SdlSystem, run_until: Any
+    ) -> None:
+        process = await CatchAll.create(None, system=system)
+        process.start_timer(self.tick(1), delay=0.01)
+        process.start_timer(self.tick(2), delay=0.05)
+        process.stop_timer(self.tick(1))
+        await run_until(system, lambda: self.numbers(process))
+        assert self.numbers(process) == [2]

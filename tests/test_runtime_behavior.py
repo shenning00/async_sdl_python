@@ -237,6 +237,7 @@ class TestMainLoop:
                 raise failures.pop()
             return await original(*args)
 
+        worker.start_timer(Tick, delay=60)  # timers are only checked if there are any
         await worker.output(Message.create(1), worker)
         await worker.output(Message.create(2), worker)
         with patch.object(system, method, fail_once):
@@ -246,8 +247,9 @@ class TestMainLoop:
         assert logged in caplog.text
 
     async def test_keyboard_interrupt_stops(
-        self, system: SdlSystem, caplog: pytest.LogCaptureFixture
+        self, system: SdlSystem, worker: Worker, caplog: pytest.LogCaptureFixture
     ) -> None:
+        worker.start_timer(Tick, delay=60)  # timers are only checked if there are any
         await system._enqueue(Message.create())
         with patch.object(system, "_expire", side_effect=KeyboardInterrupt):
             assert await system.run() is True
