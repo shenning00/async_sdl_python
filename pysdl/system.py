@@ -173,8 +173,12 @@ class SdlSystem:
             raise ValidationError("pid", f"Process has invalid PID: {pid}")
 
         if pid not in self.proc_map:
+            parent = self.proc_map.get(process.get_parent() or "")
             self.proc_map[pid] = process
             process._terminated = False
+            process._block = parent._enclosing_block() if parent else None
+            if process._block is not None:
+                process._block._add_member(process)
             SdlLogger.event("Registered", process, pid, pid)
             return True
 
@@ -184,10 +188,11 @@ class SdlSystem:
     def unregister(self, process: SdlProcess | None) -> bool:
         """Unregister a process from this system instance.
 
-        Removes the process from proc_map, stops all its timers, and removes its
-        names from the registry. Signals that
-        are still queued for it are dropped when their turn comes, without an error
-        signal to the sender.
+        Removes the process from proc_map, stops all its timers and background work,
+        and removes its names from the registry. If it is a block, everything in it is terminated.
+        Signals that are still queued for it are dropped when their turn comes,
+        without an error signal to the sender. Its parent gets SdlStoppedSignal, if
+        it handles that.
 
         Args:
             process: The process to unregister
@@ -211,7 +216,8 @@ class SdlSystem:
             return False
 
         # remove from proc_map
-        if pid in self.proc_map:
+        was_registered = pid in self.proc_map
+        if was_registered:
             del self.proc_map[pid]
             SdlLogger.event("Unregistered", process, pid, pid)
         else:
@@ -229,6 +235,13 @@ class SdlSystem:
         for expiries in self._queued_timers.pop(pid, {}).values():
             for timer in expiries:
                 timer._cancelled = True
+
+        parent = self.proc_map.get(process.get_parent() or "")
+        if was_registered and parent is not None:
+            parent._child_stopped(process)
+        if process._block is not None:
+            process._block._remove_member(process)
+        process._unregistered()
 
         return True
 
@@ -251,6 +264,22 @@ class SdlSystem:
         except Exception as e:
             SdlLogger.warning(f"Failed to enqueue signal {signal}: {e}")
             raise QueueError(f"Failed to enqueue signal: {e}") from e
+
+    def _post(
+        self, process: SdlProcess, signal: SdlSignal, src: SdlProcess | None = None
+    ) -> None:
+        """Queue a signal without having to await.
+
+        Args:
+            process: The process to send it to
+            signal: The signal, which is not copied
+            src: The sender. The same as process if left out
+        """
+        signal.set_dst(process.pid())
+        signal.set_src((src or process).pid())
+        signal._receiver = process
+        self._get_queue().put_nowait(signal)
+        self._wake()
 
     def _requeue(self, process: SdlProcess, signals: list[SdlSignal]) -> None:
         """Put signals that a process saved back at the front of the queue.
@@ -497,9 +526,9 @@ class SdlSystem:
         Raises:
             ValidationError: If signal validation fails
         """
+        if signal._cancelled:
+            return
         if isinstance(signal, SdlTimer):
-            if signal._cancelled:
-                return
             # Being handled now, so it can no longer be cancelled
             self._forget_expiry(signal)
 

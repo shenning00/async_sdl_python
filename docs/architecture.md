@@ -159,6 +159,9 @@ Process termination follows these steps:
 3. **Handler**: State machine handles stopping signal
 4. **Cleanup**: Handler calls `self.terminate()`
 5. **Unregister**: Process removed from `proc_map` and its timers are stopped
+6. **Notice**: Its parent gets `SdlStoppedSignal`, if it has a handler for that
+
+Children of an ordinary process keep running. If the process is an `SdlBlock`, its contents are asked to stop before step 3, and anything still inside is terminated in step 5.
 
 ## State Machine Pattern
 
@@ -449,10 +452,9 @@ Concurrency occurs at:
 
 To avoid blocking:
 
-- Use `await asyncio.sleep(0)` to yield control
-- All I/O operations should be async
-- Handlers should complete quickly (no long computations)
-- Heavy work should be delegated to separate processes
+- Handlers should complete quickly. The system runs one handler at a time, so while one is running or awaiting, no other process handles signals and no timers are delivered
+- Run anything slow with [`start_work()`](api_reference.md#start_workwork-awaitable-reply-typesdlsignal---sdlwork), which sends the result as a signal. This applies to async I/O too
+- Moving slow work to another SDL process does not help, because its handlers have the same effect
 
 ## Design Decisions
 
@@ -700,6 +702,8 @@ class SupervisorProcess(SdlProcess):
         # Track children (optional)
         self.children = [child1.pid(), child2.pid()]
 ```
+
+To have the children stop with their parent, derive it from `SdlBlock` instead. See [SdlBlock](api_reference.md#sdlblock).
 
 ### Custom Logging
 

@@ -355,6 +355,8 @@ if __name__ == "__main__":
 - **Parent-Child**: `spawn()` makes the current process the parent
 - **`get_parent()`**: Children can access parent PID
 - **SdlChildrenManager**: Track and filter children with metadata
+- **Slow work**: A handler that waits keeps every process waiting. Use `start_work()`, which sends the result as a signal. See the [API reference](api_reference.md#start_workwork-awaitable-reply-typesdlsignal---sdlwork)
+- **SdlBlock**: Use it instead of `SdlProcess` for a parent whose children should stop when it does. See the [API reference](api_reference.md#sdlblock)
 - **Custom `__init__()`**: Accept `system` as a keyword and pass it on
 
 ---

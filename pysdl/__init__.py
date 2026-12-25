@@ -8,6 +8,7 @@ the actor model with processes, signals, and state machines.
 from __future__ import annotations
 
 # Core components
+from .block import SdlBlock
 from .children_manager import SdlChildrenManager
 
 # Exceptions
@@ -33,13 +34,17 @@ from .system_signals import (
     SdlProcessNotExistSignal,
     SdlStarSignal,
     SdlStartSignal,
+    SdlStoppedSignal,
     SdlStoppingSignal,
     SdlStopSignal,
+    SdlWorkFailedSignal,
 )
 from .timer import SdlTimer
+from .work import SdlWork
 
 __all__ = [
     # Core components
+    "SdlBlock",
     "SdlChildrenManager",
     "SdlIdGenerator",
     "SdlLogger",
@@ -51,6 +56,7 @@ __all__ = [
     "SdlStateMachine",
     "SdlSystem",
     "SdlTimer",
+    "SdlWork",
     # Run a program
     "run",
     # Handler decorator
@@ -66,7 +72,9 @@ __all__ = [
     "SdlStarSignal",
     "SdlStartSignal",
     "SdlStopSignal",
+    "SdlStoppedSignal",
     "SdlStoppingSignal",
+    "SdlWorkFailedSignal",
     # Exceptions
     "QueueError",
     "SdlError",

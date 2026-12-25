@@ -7,8 +7,10 @@ at specific lifecycle points.
 System Signals:
     SdlStartSignal: Sent to a process immediately after registration
     SdlStoppingSignal: Sent when a process initiates graceful shutdown
+    SdlStoppedSignal: Sent to a parent that handles it when a child has stopped
     SdlStopSignal: Reserved for immediate stop (currently unused)
     SdlStarSignal: Wildcard signal for catch-all handlers (currently unused)
+    SdlWorkFailedSignal: Sent to a process when its background work raises
     SdlProcessNotExistSignal: Sent when a signal is sent to a non-existent process
 
 Example:
@@ -89,6 +91,26 @@ class SdlStoppingSignal(SdlSignal):
         return f"[{base}]"
 
 
+class SdlStoppedSignal(SdlSignal):
+    """Signal sent to a parent when one of its children has stopped.
+
+    src() is the PID of the child. It is sent however the child stopped, after
+    everything the child sent before that.
+
+    Only a parent that handles this signal by name in at least one state gets it. A
+    catch-all SdlStarSignal handler does not count.
+
+    Example:
+        >>> @on(star, SdlStoppedSignal)
+        ... async def child_stopped(self, signal):
+        ...     self.windows.pop(signal.src(), None)
+    """
+
+    def __str__(self) -> str:
+        base = super().__str__()
+        return f"[{base}]"
+
+
 class SdlStopSignal(SdlSignal):
     """Reserved for immediate process stop (currently unused).
 
@@ -132,6 +154,32 @@ class SdlStarSignal(SdlSignal):
     def __str__(self) -> str:
         base = super().__str__()
         return f"[{base}]"
+
+
+class SdlWorkFailedSignal(SdlSignal):
+    """Signal sent to a process when work it started with start_work() raises.
+
+    If the process has no handler for it, the error is treated like one raised by a
+    signal handler: it is logged, and passed to the system's on_error hook.
+
+    Attributes:
+        error: The exception that the work raised
+        reply: The signal class that would have carried the result
+
+    Example:
+        >>> @on(loading, SdlWorkFailedSignal)
+        ... async def failed(self, signal):
+        ...     print(f"Could not load: {signal.error}")
+    """
+
+    def __init__(self, error: BaseException, reply: type[SdlSignal]) -> None:
+        super().__init__()
+        self.error = error
+        self.reply = reply
+
+    def __str__(self) -> str:
+        base = super().__str__()
+        return f"[{base} reply={self.reply.__name__} error={self.error!r}]"
 
 
 class SdlProcessNotExistSignal(SdlSignal):

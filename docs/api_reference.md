@@ -8,14 +8,15 @@ Complete API documentation for PySDL with examples and usage patterns.
 2. [SdlSystem](#sdlsystem)
 3. [SdlProcess](#sdlprocess)
 4. [SdlSingletonProcess](#sdlsingletonprocess)
-5. [SdlSignal](#sdlsignal)
-6. [SdlTimer](#sdltimer)
-7. [SdlState](#sdlstate)
-8. [SdlStateMachine](#sdlstatemachine)
-9. [System Signals](#system-signals)
-10. [SdlLogger](#sdllogger)
-11. [SdlChildrenManager](#sdlchildrenmanager)
-12. [Utilities](#utilities)
+5. [SdlBlock](#sdlblock)
+6. [SdlSignal](#sdlsignal)
+7. [SdlTimer](#sdltimer)
+8. [SdlState](#sdlstate)
+9. [SdlStateMachine](#sdlstatemachine)
+10. [System Signals](#system-signals)
+11. [SdlLogger](#sdllogger)
+12. [SdlChildrenManager](#sdlchildrenmanager)
+13. [Utilities](#utilities)
 
 ---
 
@@ -28,6 +29,7 @@ The PySDL framework consists of these primary classes:
 | `SdlSystem` | Central event loop and process registry |
 | `SdlProcess` | Base class for all processes (actors) |
 | `SdlSingletonProcess` | Base class for singleton processes |
+| `SdlBlock` | Base class for processes that own what is created inside them |
 | `SdlSignal` | Base class for all signals (messages) |
 | `SdlTimer` | Timer signal for time-based events |
 | `SdlState` | State representation for FSMs |
@@ -500,6 +502,71 @@ self.stop_timer(self.timeout_timer)
 
 ---
 
+#### `start_work(work: Awaitable, reply: Type[SdlSignal]) -> SdlWork`
+
+Run something slow in the background, and get the result as a signal.
+
+A handler that awaits something slow keeps every process in the system waiting, even with `await`. `start_work()` returns at once, and all processes go on handling signals.
+
+**Parameters:**
+- `work`: What to run, usually a coroutine. For a function that blocks or computes for long, use `asyncio.to_thread(function, *args)`
+- `reply`: Signal class that brings the result, as its `data`
+
+**Returns:**
+- The started work, for `stop_work()`
+
+**Raises:**
+- `ValidationError`: If `work` cannot be awaited, or `reply` is not a signal class
+
+**Example:**
+```python
+class Loaded(SdlSignal):
+    pass
+
+class Viewer(SdlProcess):
+    loading = SdlState()
+    showing = SdlState()
+
+    @on(start, Open)
+    async def open(self, signal):
+        self.start_work(asyncio.to_thread(signal.data.read_text), Loaded)
+        await self.next_state(self.loading)
+
+    @on(loading, Loaded)
+    async def loaded(self, signal):
+        self.text = signal.data
+        await self.next_state(self.showing)
+
+    @on(loading, SdlWorkFailedSignal)
+    async def failed(self, signal):
+        print(f"Could not open the file: {signal.error}")
+        await self.next_state(start)
+```
+
+**Behavior:**
+- If the work raises, the process gets [`SdlWorkFailedSignal`](#sdlworkfailedsignal) instead of the reply
+- When the process stops, its work is cancelled. The same goes for everything inside a block that stops
+- A thread cannot be interrupted. If the work is stopped, the function runs to its end and its result is dropped. The program does not exit until then
+- A long computation in a thread still slows the others down, because Python threads take turns. For heavy computing, use `loop.run_in_executor()` with a `ProcessPoolExecutor` as the work
+- Handlers run while the work is in progress. Give the work what it needs as arguments, and change the process in the handler for the reply
+
+---
+
+#### `stop_work(work: SdlWork) -> None`
+
+Cancel background work. Its signal will not arrive, even if the work has finished and the signal is queued or saved. Does nothing if the signal has been handled.
+
+**Example:**
+```python
+@on(star, SearchText)
+async def search(self, signal):
+    if self.lookup:
+        self.stop_work(self.lookup)            # no results for the old text
+    self.lookup = self.start_work(find(signal.data), Results)
+```
+
+---
+
 #### `async stop() -> None`
 
 Initiate process shutdown.
@@ -525,7 +592,9 @@ Immediately stop and unregister the process.
 **Side Effects:**
 - Unregisters process from system
 - Stops all timers. Starting another has no effect except a warning
+- Cancels all background work, in the same way
 - Removes its names from the registry
+- Sends `SdlStoppedSignal` to its parent, if the parent handles that
 - Logs stop event
 
 **Example:**
@@ -672,6 +741,62 @@ Get the PID of the singleton instance.
 **Example:**
 ```python
 DatabaseManager.single_pid()  # "DatabaseManager(5.0)"
+```
+
+---
+
+## SdlBlock
+
+Base class for blocks. A block is a process that owns everything created inside it: when the block stops, everything inside stops too. Other processes only need to know about the block, not what is in it.
+
+It is a subclass of `SdlProcess`, with states and handlers of its own, and everything on `SdlProcess` works the same way except as described here.
+
+```python
+class Dialog(SdlBlock):
+    asking = SdlState()
+
+    @on(start, SdlStartSignal)
+    async def begin(self, _):
+        await self.spawn(Button, "Keep")       # owned by this block
+        await self.spawn(Button, "Discard")
+        await self.next_state(self.asking)
+
+    @on(asking, Clicked)
+    async def clicked(self, signal):
+        await self.output(Answer.create(signal.data), self.get_parent())
+        self.terminate()                       # both buttons stop too
+```
+
+### What a Block Owns
+
+- The processes it creates, the processes those create, and so on
+- A block inside a block belongs to the outer one, and owns its own contents
+- Ownership is decided by the parent when a process is created. It lasts until the process stops, even if its parent stops first or `set_parent()` is called
+- A singleton belongs to the block it was first created in, if any
+- `create(None, system=...)` creates a process with no parent, so no block owns it. Use `spawn()` inside a block
+
+Ordinary processes do not own their children, which keep running when their parent stops.
+
+The boundary is a convention. A process that knows the PID of one inside a block can still send signals to it.
+
+### Stopping a Block
+
+| | Contents | Block |
+|---|---|---|
+| `terminate()` | Terminated immediately, without a `SdlStoppingSignal` | Terminated immediately |
+| `await stop()` | Asked to stop with `SdlStoppingSignal`, so that they can clean up | Handles signals as usual until its contents are gone, and then gets its own `SdlStoppingSignal` |
+
+After a block has stopped, `spawn()` raises a `ValidationError` in the block and in the processes that were inside it. It does the same in a process that stopped while its block is still running.
+
+### Class Attributes
+
+#### `stop_timeout: float | None = 5.0`
+
+Seconds that `stop()` gives the contents to stop. Those that are left are then terminated, with a warning in the log. `None` waits for as long as it takes. If blocks are nested, the limit of the one that was stopped covers everything inside it.
+
+```python
+class Downloads(SdlBlock):
+    stop_timeout = 30
 ```
 
 ---
@@ -1064,6 +1189,47 @@ async def stopping_handler(self, signal):
     # Clean up resources
     self.terminate()
 ```
+
+---
+
+### SdlStoppedSignal
+
+**Module**: `pysdl.system_signals`
+
+Sent to the parent of a process or block that has stopped. `signal.src()` is the PID of the one that stopped.
+
+- It is sent for `stop()` and `terminate()` alike, and arrives after everything the child sent before it stopped
+- Only a parent that handles it by name in at least one state gets it. A catch-all `SdlStarSignal` handler does not count
+- Only the parent gets it. A process outside a block hears about the block it created, not about what was inside
+- A block that is being stopped with `stop()` does not get it for the contents it asked to stop. It gets its own `SdlStoppingSignal` when they are all gone
+
+**Example:**
+```python
+class Window(SdlProcess):
+    dialog = None
+
+    @on(start, Open)
+    async def open(self, signal):
+        self.dialog = await self.spawn(Dialog)
+
+    @on(star, SdlStoppedSignal)
+    async def child_stopped(self, signal):
+        if self.dialog and signal.src() == self.dialog.pid():
+            self.dialog = None                 # do not send it anything more
+```
+
+---
+
+### SdlWorkFailedSignal
+
+**Module**: `pysdl.system_signals`
+
+Sent to a process when work it started with `start_work()` raises an exception.
+
+- `signal.error`: The exception
+- `signal.reply`: The signal class that would have brought the result
+
+If the process does not handle it, the error is treated like one raised by a signal handler: it is logged, and passed to the system's `on_error` hook. A catch-all `SdlStarSignal` handler only gets it if some state handles it by name.
 
 ---
 

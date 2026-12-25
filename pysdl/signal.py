@@ -51,6 +51,9 @@ class SdlSignal:
     # singleton that is stopped and created again keeps its PID
     _receiver: SdlProcess | None = None
 
+    # True if the signal should be dropped instead of handled
+    _cancelled: bool = False
+
     @classmethod
     def id(cls) -> int:
         """Get the unique ID for this signal class.

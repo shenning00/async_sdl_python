@@ -425,16 +425,37 @@ async def output_wrapper(self, signal, dst):
 
 **Causes and Solutions:**
 
-#### 1. Blocking operations in handlers
+The system runs one handler at a time. While a handler is awaiting something, no other process handles signals, even though other asyncio tasks can run.
+
+#### 1. Waiting in handlers
 
 ```python
 # PROBLEM
 async def handler(self, signal):
-    time.sleep(5)  # BUG: Blocks event loop!
+    await asyncio.sleep(5)  # BUG: No process handles signals for 5 seconds!
+    await self.next_state(self.state_ready)
 
 # SOLUTION
 async def handler(self, signal):
-    await asyncio.sleep(5)  # Non-blocking
+    self.start_timer(ReadyTimer, delay=5)
+
+async def ready_timer_handler(self, signal):
+    await self.next_state(self.state_ready)
+```
+
+`time.sleep()` is worse, because it also stops all other asyncio tasks. Slow I/O has the same effect as `asyncio.sleep()`:
+
+```python
+# PROBLEM
+async def handler(self, signal):
+    page = await download(signal.data)  # BUG: Every process waits for this
+
+# SOLUTION
+async def handler(self, signal):
+    self.start_work(download(signal.data), Downloaded)
+
+async def downloaded_handler(self, signal):
+    page = signal.data
 ```
 
 #### 2. CPU-intensive operations
@@ -447,10 +468,14 @@ async def handler(self, signal):
 
 # SOLUTION
 async def handler(self, signal):
-    # Delegate to executor or separate process
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(None, heavy_computation)
+    # Run it in a thread, and get the result as a signal
+    self.start_work(asyncio.to_thread(heavy_computation), Computed)
+
+async def computed_handler(self, signal):
+    result = signal.data
 ```
+
+Awaiting `run_in_executor()` or `to_thread()` in the handler does not help, because every process waits for the handler.
 
 #### 3. Long-running handlers
 
@@ -462,12 +487,15 @@ async def handler(self, signal):
         process_item(i)
 
 # SOLUTION
-async def handler(self, signal):
-    for i in range(1000000):
+def process_items(count):
+    for i in range(count):
         process_item(i)
-        if i % 1000 == 0:
-            await asyncio.sleep(0)  # Yield periodically
+
+async def handler(self, signal):
+    self.start_work(asyncio.to_thread(process_items, 1000000), Processed)
 ```
+
+`await asyncio.sleep(0)` in the loop only lets other asyncio tasks run. Other processes still wait.
 
 ---
 
@@ -520,7 +548,7 @@ self.stop_timer(self.my_timer)
 
 1. **Keep handlers fast:** Don't block in handlers
 2. **Use short timer intervals:** More accurate for short durations
-3. **Yield regularly:** Use `await asyncio.sleep(0)` in loops
+3. **Run slow work in the background:** Use `start_work()`
 
 ---
 
@@ -528,13 +556,17 @@ self.stop_timer(self.my_timer)
 
 ### Q: Can I use threading with PySDL?
 
-**A:** PySDL is designed for asyncio, not threading. All operations should be async. If you need threading for CPU-bound work, use `loop.run_in_executor()`.
+**A:** PySDL is designed for asyncio, not threading. To run a function in a thread, use `start_work()`. The result arrives as a signal.
 
 ```python
 async def handler(self, signal):
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(None, cpu_bound_function)
+    self.start_work(asyncio.to_thread(blocking_function), Finished)
+
+async def finished_handler(self, signal):
+    result = signal.data
 ```
+
+The function must not call methods of processes or the system, except `SdlSystem.stop()`.
 
 ---
 
@@ -864,7 +896,7 @@ async def handler(self, signal):
 
 # BAD
 async def handler(self, signal):
-    time.sleep(10)  # Blocks event loop!
+    await slow_operation()  # Every process waits! Use start_work()
 ```
 
 ---
