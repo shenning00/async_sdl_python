@@ -112,7 +112,7 @@ The actor model provides several advantages:
 │  │ Stopping │  SdlStoppingSignal sent to self           │
 │  └────┬─────┘                                           │
 │       │                                                 │
-│       │ stop_process() -> SdlSystem.unregister()        │
+│       │ terminate() -> SdlSystem.unregister()        │
 │       ▼                                                 │
 │  ┌──────────┐                                           │
 │  │ Stopped  │  Removed from proc_map, timers cleared    │
@@ -157,7 +157,7 @@ Process termination follows these steps:
 1. **Initiate**: Call `await self.stop()`
 2. **Signal**: `SdlStoppingSignal` is sent to self
 3. **Handler**: State machine handles stopping signal
-4. **Cleanup**: Handler calls `self.stop_process()`
+4. **Cleanup**: Handler calls `self.terminate()`
 5. **Unregister**: Process removed from `proc_map` and its timers are stopped
 
 ## State Machine Pattern
@@ -262,15 +262,15 @@ Every `SdlSignal` contains:
 │  ┌────────────────────────────────────────┐              │
 │  │ SdlSystem.output(signal)               │              │
 │  │   • Looks up dst in proc_map           │              │
-│  │   • If found: calls process.input()    │              │
+│  │   • If found: calls process._input()   │              │
 │  │   • If not found: logs SdlSig-NA       │              │
 │  └────────────┬───────────────────────────┘              │
 │               │                                          │
 │               ▼                                          │
 │  Process B                                               │
 │  ┌────────────────────────────────────────┐              │
-│  │ process.input(signal)                  │              │
-│  │   • Calls SdlSystem.enqueue(signal)    │              │
+│  │ process._input(signal)                 │              │
+│  │   • Calls SdlSystem._enqueue(signal)   │              │
 │  └────────────┬───────────────────────────┘              │
 │               │                                          │
 │               ▼                                          │
@@ -285,7 +285,7 @@ Every `SdlSignal` contains:
 │  ┌────────────────────────────────────────┐              │
 │  │ signal = queue.get()                   │              │
 │  │ process = proc_map[signal.dst()]       │              │
-│  │ handler = process.lookup_transition()  │              │
+│  │ handler = process._lookup_transition() │              │
 │  │ await handler(signal)                  │              │
 │  └────────────────────────────────────────┘              │
 │                                                          │
@@ -327,7 +327,7 @@ Timer Lifecycle:
 │  Process                                                │
 │  ┌─────────────────────────────────────────┐            │
 │  │ timer = MyTimer.create()                │            │
-│  │ self.start_timer(timer, 5000)  # 5 sec  │            │
+│  │ self.start_timer(timer, delay=5)  # 5 sec  │            │
 │  └────────────┬────────────────────────────┘            │
 │               │                                         │
 │               ▼                                         │
@@ -376,7 +376,7 @@ Timers are stored in `timer_map: Dict[str, List[SdlTimer]]`:
 **Starting a timer:**
 ```python
 timer = MyTimer.create()
-self.start_timer(timer, msec=1000)  # 1 second
+self.start_timer(timer, delay=1)  # 1 second
 ```
 
 **Stopping a timer:**
@@ -407,7 +407,7 @@ async def run():
         if signal is not None:
             # 2. Route and execute handler
             process = lookup_proc_map(signal.dst())
-            handler = process.lookup_transition(signal)
+            handler = process._lookup_transition(signal)
             await handler(signal)
 
         # 3. Check timer expiries
@@ -692,20 +692,21 @@ Build complex systems using parent-child relationships:
 class SupervisorProcess(SdlProcess):
     async def start_handler(self, signal):
         # Create supervised children
-        child1 = await WorkerProcess.create(self.pid())
-        child2 = await WorkerProcess.create(self.pid())
+        child1 = await self.spawn(WorkerProcess)
+        child2 = await self.spawn(WorkerProcess)
         # Track children (optional)
         self.children = [child1.pid(), child2.pid()]
 ```
 
 ### Custom Logging
 
-Override logging behavior:
+PySDL logs to Python's `pysdl` logger. Only warnings and errors are shown until you enable the rest:
 
 ```python
 from pysdl.logger import SdlLogger
 
-# Configure logging
+# Enable logging
+SdlLogger.configure(level="DEBUG")
 SdlLogger.info("Custom message")
 SdlLogger.event("EventType", process, from_pid, to_pid)
 ```

@@ -114,7 +114,7 @@ class TestSdlSystemErrorPaths:
         Covers line 139: None signal validation.
         """
         with pytest.raises(ValidationError, match="Cannot enqueue None"):
-            await sdl_system.enqueue(None)  # type: ignore
+            await sdl_system._enqueue(None)  # type: ignore
 
     @pytest.mark.asyncio
     async def test_enqueue_queue_put_failure_raises_queue_error(
@@ -133,7 +133,7 @@ class TestSdlSystemErrorPaths:
             mock_get_queue.return_value = mock_queue
 
             with pytest.raises(QueueError, match="Failed to enqueue signal"):
-                await sdl_system.enqueue(signal)
+                await sdl_system._enqueue(signal)
 
     # =====================================================================
     # lookup_proc_map() Error Paths
@@ -191,14 +191,14 @@ class TestSdlSystemErrorPaths:
     async def test_output_signal_delivery_failure_raises_signal_delivery_error(
         self, sdl_system
     ) -> None:
-        """Test output raises SignalDeliveryError when process.input() fails.
+        """Test output raises SignalDeliveryError when process._input() fails.
 
         Covers lines 194-196: Signal delivery failure handling.
         """
         # Create a mock process that will fail on input
         mock_process = Mock(spec=SdlProcess)
         mock_process.pid.return_value = "TestProcess(0.0)"
-        mock_process.input = AsyncMock(side_effect=RuntimeError("Process crashed"))
+        mock_process._input = AsyncMock(side_effect=RuntimeError("Process crashed"))
 
         # Register the mock process
         sdl_system.proc_map["TestProcess(0.0)"] = mock_process
@@ -222,7 +222,7 @@ class TestSdlSystemErrorPaths:
         # Create source process that will fail when receiving error signal
         mock_source = Mock(spec=SdlProcess)
         mock_source.pid.return_value = "Source(0.0)"
-        mock_source.input = AsyncMock(
+        mock_source._input = AsyncMock(
             side_effect=RuntimeError("Source process crashed")
         )
 
@@ -323,7 +323,7 @@ class TestSdlSystemErrorPaths:
             mock_get_queue.return_value = mock_queue
 
             with pytest.raises(QueueError, match="Failed to get signal from queue"):
-                await sdl_system.get_next_signal()
+                await sdl_system._get_next_signal()
 
     # =====================================================================
     # _process_signal() Error Paths
@@ -392,7 +392,7 @@ class TestSdlSystemErrorPaths:
         # Create a process that will fail on timer delivery
         mock_process = Mock(spec=SdlProcess)
         mock_process.pid.return_value = "Process(0.0)"
-        mock_process.input = AsyncMock(side_effect=RuntimeError("Process crashed"))
+        mock_process._input = AsyncMock(side_effect=RuntimeError("Process crashed"))
 
         sdl_system.proc_map["Process(0.0)"] = mock_process
 
@@ -400,13 +400,13 @@ class TestSdlSystemErrorPaths:
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
         timer.set_dst("Process(0.0)")
-        timer.start(100)  # Will expire at 100ms
+        timer._start(100)  # Will expire at 100ms
 
         sdl_system.start_timer(timer)
 
         with patch("pysdl.system.SdlLogger.warning") as mock_warning:
             # Expire at 200ms - timer should expire
-            await sdl_system.expire(200)
+            await sdl_system._expire(200)
 
             # Warning should be logged
             mock_warning.assert_called()
@@ -423,21 +423,21 @@ class TestSdlSystemErrorPaths:
     async def test_expire_timer_expiration_check_exception_logs_warning(
         self, sdl_system
     ) -> None:
-        """Test expire logs warning when timer.expire() raises exception.
+        """Test expire logs warning when timer._expire() raises exception.
 
         Covers lines 429-432: Exception handling during timer expiration check.
         """
         # Create a mock timer that fails on expire check
         mock_timer = Mock(spec=SdlTimer)
         mock_timer.src.return_value = "Process(0.0)"
-        mock_timer.expire.side_effect = RuntimeError("Timer corrupted")
+        mock_timer._expire.side_effect = RuntimeError("Timer corrupted")
 
         # Add timer directly to timer_map
         sdl_system.timer_map["Process(0.0)"] = [mock_timer]
 
         with patch("pysdl.system.SdlLogger.warning") as mock_warning:
             # Should not raise - exception is caught
-            await sdl_system.expire(200)
+            await sdl_system._expire(200)
 
             mock_warning.assert_called()
             warning_calls = [str(call) for call in mock_warning.call_args_list]
@@ -456,7 +456,7 @@ class TestSdlSystemErrorPaths:
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
         timer.set_dst("Process(0.0)")
-        timer.start(100)
+        timer._start(100)
 
         sdl_system.start_timer(timer)
 
@@ -471,7 +471,7 @@ class TestSdlSystemErrorPaths:
             ),
             patch("pysdl.system.SdlLogger.warning") as mock_warning,
         ):
-            await sdl_system.expire(200)
+            await sdl_system._expire(200)
 
             # Warning should be logged for stop_timer failure
             warning_calls = [str(call) for call in mock_warning.call_args_list]
@@ -489,7 +489,7 @@ class TestSdlSystemErrorPaths:
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
         timer.set_dst("Process(0.0)")
-        timer.start(100)
+        timer._start(100)
 
         sdl_system.start_timer(timer)
 
@@ -500,7 +500,7 @@ class TestSdlSystemErrorPaths:
         # Mock stop_timer to return False (already stopped)
         with patch.object(sdl_system, "stop_timer", return_value=False):
             with patch("pysdl.system.SdlLogger.warning") as mock_warning:
-                await sdl_system.expire(200)
+                await sdl_system._expire(200)
 
                 # Warning should be logged
                 warning_calls = [str(call) for call in mock_warning.call_args_list]

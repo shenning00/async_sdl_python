@@ -56,43 +56,43 @@ class TestSdlTimer:
     def test_timer_start(self) -> None:
         """Test starting a timer."""
         timer = SdlTimer.create()
-        timer.start(5000)  # 5 seconds in ms
+        timer._start(5000)  # 5 seconds in ms
         assert timer._duration == 5000
         assert timer._expiry == 0
 
     def test_timer_expired_before_time(self) -> None:
         """Test timer not expired before expiry time."""
         timer = SdlTimer.create()
-        timer.start(5000)  # Duration: 5000ms
-        timer.expire(3000)  # Current time: 3000ms
-        assert timer.expired() is False
+        timer._start(5000)  # Duration: 5000ms
+        timer._expire(3000)  # Current time: 3000ms
+        assert timer._expired() is False
 
     def test_timer_expired_at_expiry_time(self) -> None:
         """Test timer expired at exactly expiry time."""
         timer = SdlTimer.create()
-        timer.start(5000)  # Duration: 5000ms
-        timer.expire(5000)  # Current time: 5000ms
-        assert timer.expired() is True
+        timer._start(5000)  # Duration: 5000ms
+        timer._expire(5000)  # Current time: 5000ms
+        assert timer._expired() is True
 
     def test_timer_expired_after_expiry_time(self) -> None:
         """Test timer expired after expiry time."""
         timer = SdlTimer.create()
-        timer.start(5000)  # Duration: 5000ms
-        timer.expire(6000)  # Current time: 6000ms
-        assert timer.expired() is True
+        timer._start(5000)  # Duration: 5000ms
+        timer._expire(6000)  # Current time: 6000ms
+        assert timer._expired() is True
 
     def test_timer_not_expired_initially(self) -> None:
         """Test timer is not expired after being started but before time passes."""
         timer = SdlTimer.create()
-        timer.start(5000)  # Start with 5000ms duration
+        timer._start(5000)  # Start with 5000ms duration
         # At this point, _duration=5000 and _expiry=0, so 0 >= 5000 is False
-        assert timer.expired() is False
+        assert timer._expired() is False
 
     def test_timer_expire_updates_expiry(self) -> None:
         """Test that expire() updates the expiry time."""
         timer = SdlTimer.create()
-        timer.start(5000)
-        timer.expire(3000)
+        timer._start(5000)
+        timer._expire(3000)
         assert timer._expiry == 3000
 
     def test_timer_str_representation(self) -> None:
@@ -217,12 +217,12 @@ class TestSdlTimer:
     def test_timer_restart(self) -> None:
         """Test restarting a timer resets expiry."""
         timer = SdlTimer.create()
-        timer.start(5000)
-        timer.expire(3000)
+        timer._start(5000)
+        timer._expire(3000)
         assert timer._expiry == 3000
 
         # Restart the timer
-        timer.start(10000)
+        timer._start(10000)
         assert timer._duration == 10000
         assert timer._expiry == 0  # Expiry should be reset
 
@@ -231,31 +231,31 @@ class TestSdlTimer:
         timer1 = SdlTimer.create()
         timer2 = SdlTimer.create()
 
-        timer1.start(5000)
-        timer2.start(10000)
+        timer1._start(5000)
+        timer2._start(10000)
 
-        timer1.expire(6000)
-        timer2.expire(8000)
+        timer1._expire(6000)
+        timer2._expire(8000)
 
-        assert timer1.expired() is True
-        assert timer2.expired() is False
+        assert timer1._expired() is True
+        assert timer2._expired() is False
 
     def test_timer_with_zero_duration(self) -> None:
         """Test timer with zero duration expires immediately."""
         timer = SdlTimer.create()
-        timer.start(0)
-        timer.expire(0)
-        assert timer.expired() is True
+        timer._start(0)
+        timer._expire(0)
+        assert timer._expired() is True
 
     def test_timer_with_large_duration(self) -> None:
         """Test timer with large duration."""
         timer = SdlTimer.create()
         large_duration = 1000000000  # Very large number
-        timer.start(large_duration)
-        timer.expire(500000000)
-        assert timer.expired() is False
-        timer.expire(large_duration)
-        assert timer.expired() is True
+        timer._start(large_duration)
+        timer._expire(500000000)
+        assert timer._expired() is False
+        timer._expire(large_duration)
+        assert timer._expired() is True
 
     def test_timer_equality_with_non_timer_returns_not_implemented(self) -> None:
         """Test timer equality comparison with non-SdlTimer types returns NotImplemented."""

@@ -106,7 +106,7 @@ await self.output(signal, destination_pid)
 ```python
 # PROBLEM - Direct instantiation (process not registered)
 class MyProcess(SdlProcess):
-    def __init__(self, parent_pid, config_data=None, system=None):
+    def __init__(self, parent_pid, config_data=None, *, system):
         super().__init__(parent_pid, config_data, system=system)
 
 process = MyProcess(parent_pid, config, system=system)  # Not registered!
@@ -143,9 +143,9 @@ class MyProcess(SdlProcess):
 
 **Solution:**
 ```python
-# CORRECT - Include system parameter with default None
+# CORRECT - Accept system as a keyword argument and pass it on by keyword
 class MyProcess(SdlProcess):
-    def __init__(self, parent_pid, config_data=None, system=None):
+    def __init__(self, parent_pid, config_data=None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         # Your custom initialization here
         self.my_custom_field = config_data
@@ -156,16 +156,16 @@ class MyProcess(SdlProcess):
 **Common patterns:**
 ```python
 # Pattern 1: Simple process with config
-def __init__(self, parent_pid, config_data=None, system=None):
+def __init__(self, parent_pid, config_data=None, *, system):
     super().__init__(parent_pid, config_data, system=system)
 
 # Pattern 2: Process with custom parameter
-def __init__(self, parent_pid, peer_pid=None, system=None):
+def __init__(self, parent_pid, peer_pid=None, *, system):
     super().__init__(parent_pid, system=system)
     self.peer_pid = peer_pid
 
 # Pattern 3: Process with multiple custom parameters
-def __init__(self, parent_pid, server_pid, request_id=None, system=None):
+def __init__(self, parent_pid, server_pid, request_id=None, *, system):
     super().__init__(parent_pid, system=system)
     self.server_pid = server_pid
     self.request_id = request_id
@@ -186,7 +186,7 @@ def __init__(self, parent_pid, server_pid, request_id=None, system=None):
 ```python
 # PROBLEM
 async def start_handler(self, signal):
-    self.start_timer(MyTimer.create(), 5000)
+    self.start_timer(MyTimer.create(), delay=5)
     await self.next_state(self.state_wrong)  # BUG: No handler here!
 
 def _init_state_machine(self):
@@ -195,7 +195,7 @@ def _init_state_machine(self):
 
 # SOLUTION
 async def start_handler(self, signal):
-    self.start_timer(MyTimer.create(), 5000)
+    self.start_timer(MyTimer.create(), delay=5)
     await self.next_state(self.state_waiting)  # Correct state
 ```
 
@@ -204,13 +204,13 @@ async def start_handler(self, signal):
 ```python
 # PROBLEM
 self.timer = MyTimer.create()
-self.start_timer(self.timer, 5000)
+self.start_timer(self.timer, delay=5)
 # Later...
 self.stop_timer(MyTimer.create())  # BUG: Different instance!
 
 # SOLUTION
 self.timer = MyTimer.create()
-self.start_timer(self.timer, 5000)
+self.start_timer(self.timer, delay=5)
 # Later...
 self.stop_timer(self.timer)  # Same instance
 ```
@@ -479,12 +479,12 @@ async def handler(self, signal):
 ```python
 # PROBLEM
 async def create_temporary_process(self):
-    temp = await TempProcess.create(self.pid())
+    temp = await self.spawn(TempProcess)
     # BUG: Never stopped, accumulates in proc_map
 
 # SOLUTION
 async def create_temporary_process(self):
-    temp = await TempProcess.create(self.pid())
+    temp = await self.spawn(TempProcess)
     # Stop when done
     await temp.stop()
 ```
@@ -493,7 +493,7 @@ async def create_temporary_process(self):
 
 ```python
 # PROBLEM
-self.start_timer(MyTimer.create(), 5000)
+self.start_timer(MyTimer.create(), delay=5)
 # BUG: Process stops but timer remains in timer_map
 
 # SOLUTION
@@ -598,7 +598,7 @@ async def test_my_process(sdl_system):
     process = await MyProcess.create(None, system=sdl_system)
 
     # Send signal
-    await process.input(MySignal.create())
+    await process.output(MySignal.create(), process)
 
     # Verify state
     assert process.current_state().name() == "expected_state"
@@ -710,9 +710,9 @@ await self.output(MessageSignal.create(data="message"), pid)
 
 ---
 
-### ProcessNotFoundError
+### Warning: "Signal {signal} to nonexistent process {pid}"
 
-**Meaning:** Attempted to send a signal to a process that doesn't exist in the registry
+**Meaning:** A signal was sent to a process that doesn't exist. `output()` returned `False`, and the sender was sent `SdlProcessNotExistSignal`
 
 **Causes:**
 - Process was never created
@@ -746,14 +746,9 @@ else:
 
 ---
 
-### StateTransitionError
+### Warning: "No handler for signal {id} ({signal}) in state {state}"
 
-**Meaning:** Invalid state transition attempted or no handler defined for signal in current state
-
-**Example error message:**
-```
-Invalid state transition: no handler for signal 'MySignal' in state 'idle'
-```
+**Meaning:** The process has no handler for the signal in its current state, so the signal was ignored
 
 **Solution:**
 ```python
@@ -781,7 +776,7 @@ async def start_handler(self, signal):
 ```python
 # Keep reference to timer instance
 self.my_timer = MyTimer.create()
-self.start_timer(self.my_timer, 5000)
+self.start_timer(self.my_timer, delay=5)
 
 # Stop using same instance
 self.stop_timer(self.my_timer)  # Must be same instance!
@@ -910,7 +905,7 @@ async def stopping_handler(self, signal):
     # Clean up before stopping
     if hasattr(self, 'connection'):
         self.connection.close()
-    self.stop_process()
+    self.terminate()
 ```
 
 ---

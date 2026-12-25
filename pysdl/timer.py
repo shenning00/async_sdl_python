@@ -98,7 +98,7 @@ class SdlTimer(SdlSignal):
         """
         self._appcorr = _appcorr
 
-    def start(self, msec: int) -> None:
+    def _start(self, msec: int) -> None:
         """Start the timer with specified duration.
 
         Args:
@@ -107,7 +107,7 @@ class SdlTimer(SdlSignal):
         self._duration = msec
         self._expiry = 0
 
-    def expired(self) -> bool:
+    def _expired(self) -> bool:
         """Check if the timer has expired.
 
         Returns:
@@ -115,25 +115,13 @@ class SdlTimer(SdlSignal):
         """
         return self._expiry >= self._duration
 
-    def expire(self, msec: int) -> None:
+    def _expire(self, msec: int) -> None:
         """Update timer expiry with current time.
 
         Args:
             msec: Current time in milliseconds.
         """
         self._expiry = msec
-
-    def cancel(self) -> None:
-        """Mark an already queued expiry so that it is not delivered."""
-        self._cancelled = True
-
-    def cancelled(self) -> bool:
-        """Check if this queued expiry was cancelled.
-
-        Returns:
-            True if the expiry must not be delivered, False otherwise.
-        """
-        return self._cancelled
 
     def _compare(self, rhs: SdlTimer) -> int:
         """Compare this timer with another for sorting.

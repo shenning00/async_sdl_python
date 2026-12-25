@@ -81,23 +81,14 @@ class SdlLogger:
     - Lazy evaluation to minimize performance impact when logging is disabled
     - Environment variable configuration for easy deployment settings
 
-    All methods are static and thread-safe. The logger is preconfigured
-    with sensible defaults but can be customized via configure() method
-    or environment variables.
+    All methods are static and thread-safe. Only warnings and errors are
+    shown until logging is enabled with configure() or environment variables.
 
     Attributes:
         _logger: Internal Python logger instance.
         _configured: Whether the logger has been explicitly configured.
         _enabled_categories: Set of enabled log categories.
-        _min_level: Minimum log level to output.
     """
-
-    # Initialize logging infrastructure
-    logging.basicConfig(
-        stream=sys.stdout,
-        format="%(asctime)s %(message)s {%(filename)s:%(lineno)d} ",
-        level=logging.DEBUG,
-    )
 
     _logger: logging.Logger = logging.getLogger("pysdl")
     _configured: bool = False
@@ -109,7 +100,6 @@ class SdlLogger:
         LogCategory.SYSTEM: True,
         LogCategory.APPLICATION: True,
     }
-    _min_level: int = logging.DEBUG
 
     @classmethod
     def configure(
@@ -125,7 +115,7 @@ class SdlLogger:
 
         Args:
             level: Log level as string (DEBUG, INFO, WARNING, ERROR, CRITICAL).
-                If None, uses current level or environment variable SDL_LOG_LEVEL.
+                If None, keeps the current level, which is DEBUG unless set.
             categories: Dictionary mapping category names to enabled status.
                 Category names: "signals", "states", "processes", "timers",
                 "system", "application".
@@ -145,60 +135,73 @@ class SdlLogger:
             >>> # Reset to defaults
             >>> SdlLogger.configure(reset=True)
 
+        Output goes to the handlers of Python's logging module. If there are
+        none, messages are written to stdout. Applications that set up logging
+        themselves should do so before calling this.
+
+        Environment variables supply defaults for the first call. Arguments take
+        precedence over them.
+
         Environment Variables:
             SDL_LOG_LEVEL: Set log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
             SDL_LOG_CATEGORIES: Comma-separated list of categories to enable
                 (e.g., "signals,states"). If set, unlisted categories are disabled.
         """
         if reset:
-            # Reset to defaults
-            cls._enabled_categories = {
-                LogCategory.SIGNALS: True,
-                LogCategory.STATES: True,
-                LogCategory.PROCESSES: True,
-                LogCategory.TIMERS: True,
-                LogCategory.SYSTEM: True,
-                LogCategory.APPLICATION: True,
-            }
-            cls._min_level = logging.DEBUG
+            cls._enabled_categories = dict.fromkeys(LogCategory, True)
+            cls._logger.setLevel(logging.DEBUG)
+            cls._configured = False
+
+        # The environment supplies defaults, so it is read once, before the
+        # arguments are applied
+        if not cls._configured:
+            cls._configured = True
+            cls._set_level(os.getenv("SDL_LOG_LEVEL"))
+            env_categories = os.getenv("SDL_LOG_CATEGORIES")
+            if env_categories and not categories:
+                names = [name.strip().lower() for name in env_categories.split(",")]
+                categories = {cat.value: False for cat in LogCategory}
+                categories.update(dict.fromkeys(names, True))
+
+        cls._set_level(level)
+        if cls._logger.level == logging.NOTSET:
             cls._logger.setLevel(logging.DEBUG)
 
-        # Apply environment variable configuration first
-        env_level = os.getenv("SDL_LOG_LEVEL")
-        if env_level:
-            level = env_level
+        for category_name, enabled in (categories or {}).items():
+            try:
+                cls._enabled_categories[LogCategory(category_name.lower())] = enabled
+            except ValueError:
+                cls._logger.warning(f"Invalid log category: {category_name}")
 
-        env_categories = os.getenv("SDL_LOG_CATEGORIES")
-        if env_categories and not categories:
-            # Parse comma-separated list
-            category_list = [c.strip().lower() for c in env_categories.split(",")]
-            categories = {}
-            # Disable all categories first
-            for cat in LogCategory:
-                categories[cat.value] = False
-            # Enable only specified categories
-            for cat_name in category_list:
-                categories[cat_name] = True
+        # Do not add output if the application has set up logging itself
+        if not cls._logger.hasHandlers():
+            handler = logging.StreamHandler(sys.stdout)
+            handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+            cls._logger.addHandler(handler)
 
-        # Set log level
-        if level:
-            level_upper = level.upper()
-            if hasattr(logging, level_upper):
-                cls._min_level = getattr(logging, level_upper)
-                cls._logger.setLevel(cls._min_level)
-            else:
-                cls._logger.warning(f"Invalid log level: {level}. Using current level.")
+    @classmethod
+    def _set_level(cls, level: str | None) -> None:
+        if not level:
+            return
+        value = getattr(logging, level.upper(), None)
+        if isinstance(value, int):
+            cls._logger.setLevel(value)
+        else:
+            cls._logger.warning(f"Invalid log level: {level}. Using current level.")
 
-        # Set category configuration
-        if categories:
-            for category_name, enabled in categories.items():
-                try:
-                    category = LogCategory(category_name.lower())
-                    cls._enabled_categories[category] = enabled
-                except ValueError:
-                    cls._logger.warning(f"Invalid log category: {category_name}")
-
+    @classmethod
+    def _configure_from_environment(cls) -> None:
+        """On first use, configure logging if the environment asks for it."""
+        if os.getenv("SDL_LOG_LEVEL") or os.getenv("SDL_LOG_CATEGORIES"):
+            cls.configure()
         cls._configured = True
+
+    @classmethod
+    def _log(cls, level: int, msg: str, exc: BaseException | None = None) -> None:
+        if not cls._configured:
+            cls._configure_from_environment()
+        if cls._logger.isEnabledFor(level):
+            cls._logger.log(level, msg, exc_info=exc)
 
     @classmethod
     def is_enabled(cls, category: LogCategory, level: int = logging.DEBUG) -> bool:
@@ -222,7 +225,7 @@ class SdlLogger:
         """
         # Auto-configure from environment on first use if not explicitly configured
         if not cls._configured:
-            cls.configure()
+            cls._configure_from_environment()
 
         return cls._enabled_categories.get(
             category, False
@@ -241,7 +244,7 @@ class SdlLogger:
             >>> print(f"Enabled categories: {config['categories']}")
         """
         return {
-            "level": logging.getLevelName(cls._min_level),
+            "level": logging.getLevelName(cls._logger.getEffectiveLevel()),
             "categories": {
                 cat.value: enabled for cat, enabled in cls._enabled_categories.items()
             },
@@ -257,8 +260,7 @@ class SdlLogger:
         Example:
             >>> SdlLogger.info("System initialized successfully")
         """
-        if cls._logger.isEnabledFor(logging.INFO):
-            cls._logger.info(msg)
+        cls._log(logging.INFO, msg)
 
     @classmethod
     def debug(cls, msg: str) -> None:
@@ -270,8 +272,7 @@ class SdlLogger:
         Example:
             >>> SdlLogger.debug("Processing signal queue")
         """
-        if cls._logger.isEnabledFor(logging.DEBUG):
-            cls._logger.debug(msg)
+        cls._log(logging.DEBUG, msg)
 
     @classmethod
     def warning(cls, msg: str) -> None:
@@ -283,21 +284,20 @@ class SdlLogger:
         Example:
             >>> SdlLogger.warning("No handler found for signal")
         """
-        if cls._logger.isEnabledFor(logging.WARNING):
-            cls._logger.warning(msg)
+        cls._log(logging.WARNING, msg)
 
     @classmethod
-    def error(cls, msg: str) -> None:
+    def error(cls, msg: str, exc: BaseException | None = None) -> None:
         """Log an error message.
 
         Args:
             msg: Error message to log.
+            exc: Exception whose traceback should be included.
 
         Example:
             >>> SdlLogger.error("Failed to process signal")
         """
-        if cls._logger.isEnabledFor(logging.ERROR):
-            cls._logger.error(msg)
+        cls._log(logging.ERROR, msg, exc)
 
     @classmethod
     def signal(cls, sig_type: str, signal: SdlSignal, process: SdlProcess) -> None:

@@ -87,7 +87,7 @@ def system() -> SdlSystem:
 async def drain(system: SdlSystem) -> None:
     """Process everything queued, without running timers."""
     while not system._get_queue().empty():
-        await system._process_signal(await system.get_next_signal())
+        await system._process_signal(await system._get_next_signal())
 
 
 async def recorder(system: SdlSystem) -> Recorder:
@@ -158,21 +158,22 @@ class TestTimers:
     async def test_absolute_timer_waits_until_due(self, system: SdlSystem) -> None:
         process = await recorder(system)
         due = int(time()) + 3600
-        process.start_timer_abs(Tick.create(), due)
+        with pytest.warns(DeprecationWarning, match="at=datetime"):
+            process.start_timer_abs(Tick.create(), due)
 
-        await system.expire(due * 1000 - 1)
+        await system._expire(due * 1000 - 1)
         await drain(system)
         assert process.received == []
 
-        await system.expire(due * 1000)
+        await system._expire(due * 1000)
         await drain(system)
         assert len(process.received) == 1
 
     async def test_stop_cancels_queued_expiry(self, system: SdlSystem) -> None:
         process = await recorder(system)
         timer = Tick.create()
-        process.start_timer(timer, 0)
-        await system.expire(now_ms() + 10)
+        process.start_timer(timer, delay=0)
+        await system._expire(now_ms() + 10)
 
         process.stop_timer(timer)
         await drain(system)
@@ -182,14 +183,14 @@ class TestTimers:
     async def test_restart_replaces_queued_expiry(self, system: SdlSystem) -> None:
         process = await recorder(system)
         timer = Tick.create()
-        process.start_timer(timer, 0)
-        await system.expire(now_ms() + 10)
+        process.start_timer(timer, delay=0)
+        await system._expire(now_ms() + 10)
 
-        process.start_timer(timer, 5000)
+        process.start_timer(timer, delay=5)
         await drain(system)
         assert process.received == []
 
-        await system.expire(now_ms() + 6000)
+        await system._expire(now_ms() + 6000)
         await drain(system)
         assert process.received == [timer]
 
@@ -197,9 +198,9 @@ class TestTimers:
         process = await recorder(system)
         first, second = Tick.create(), Tick.create()
         second.set_appcorr(1)
-        process.start_timer(first, 0)
-        process.start_timer(second, 0)
-        await system.expire(now_ms() + 10)
+        process.start_timer(first, delay=0)
+        process.start_timer(second, delay=0)
+        await system._expire(now_ms() + 10)
 
         process.stop_timer(first)
         await drain(system)
@@ -228,7 +229,7 @@ class TestSingletons:
 
     async def test_recreated_after_stop(self, system: SdlSystem) -> None:
         first = await Service.create(None, system=system)
-        first.stop_process()
+        first.terminate()
         second = await Service.create(None, system=system)
 
         assert second is not first
@@ -270,7 +271,7 @@ class TestStates:
         process._event(SdlState("late"), Message, process.on_start)
         await process.next_state(SdlState("late"))
 
-        assert process.lookup_transition(Message.create()) == process.on_start
+        assert process._lookup_transition(Message.create()) == process.on_start
 
 
 class TestRun:
@@ -288,7 +289,7 @@ class TestRun:
             task = asyncio.create_task(system.run())
             await asyncio.sleep(0.03)
             assert not task.done()
-            process.start_timer(Tick.create(), 10)
+            process.start_timer(Tick.create(), delay=0.01)
             await asyncio.sleep(0.1)
             system.stop()
             assert await asyncio.wait_for(task, 2) is True

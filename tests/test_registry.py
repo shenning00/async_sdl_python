@@ -1,33 +1,21 @@
 """Test suite for SdlRegistry.
 
-This module tests the singleton registry functionality used for storing global configuration.
+This module tests the registry that each system uses to look up processes by name.
 """
 
-import pytest
-
-from pysdl import SdlRegistry
+from pysdl import SdlRegistry, SdlSystem
 
 
 class TestSdlRegistry:
     """Test cases for SdlRegistry class."""
 
-    @pytest.fixture(autouse=True)
-    def reset_registry(self) -> None:
-        """Reset the registry state before each test.
+    async def test_each_system_has_its_own(self) -> None:
+        """Test that names do not leak between systems."""
+        first, second = SdlSystem(), SdlSystem()
+        first.registry.add("database", "Db(1.0)")
 
-        This ensures tests are isolated by clearing the singleton instance.
-        """
-        # Clear the registry dictionary
-        SdlRegistry._registry = {}
-        # Reset the singleton instance to allow fresh creation
-        SdlRegistry._instance = None
-
-    def test_registry_is_singleton(self) -> None:
-        """Test that SdlRegistry implements singleton pattern."""
-        registry1 = SdlRegistry()
-        registry2 = SdlRegistry()
-        assert registry1 is registry2
-        assert id(registry1) == id(registry2)
+        assert first.registry.get("database") == "Db(1.0)"
+        assert second.registry.get("database") is None
 
     def test_add_and_get_string_value(self) -> None:
         """Test adding and retrieving a string value."""
@@ -78,17 +66,15 @@ class TestSdlRegistry:
         assert registry.get("key2") == "value2"
         assert registry.get("key3") == "value3"
 
-    def test_get_nonexistent_key_raises_keyerror(self) -> None:
-        """Test that getting a non-existent key raises KeyError."""
+    def test_get_unknown_key_returns_none(self) -> None:
+        """Test that an unregistered name gives None."""
+        assert SdlRegistry().get("nonexistent") is None
+
+    def test_remove(self) -> None:
+        """Test removing a name."""
         registry = SdlRegistry()
-        with pytest.raises(KeyError):
-            registry.get("nonexistent")
+        registry.add("key", "value")
 
-    def test_singleton_preserves_data(self) -> None:
-        """Test that data is preserved across singleton instances."""
-        registry1 = SdlRegistry()
-        registry1.add("shared_key", "shared_value")
-
-        registry2 = SdlRegistry()
-        value = registry2.get("shared_key")
-        assert value == "shared_value"
+        assert registry.remove("key") is True
+        assert registry.get("key") is None
+        assert registry.remove("key") is False

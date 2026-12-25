@@ -12,12 +12,9 @@ from .children_manager import SdlChildrenManager
 
 # Exceptions
 from .exceptions import (
-    InvalidStateError,
-    ProcessNotFoundError,
     QueueError,
     SdlError,
     SignalDeliveryError,
-    StateTransitionError,
     TimerError,
     ValidationError,
 )
@@ -25,6 +22,7 @@ from .id_generator import SdlIdGenerator
 from .logger import LogCategory, SdlLogger
 from .process import SdlProcess, SdlSingletonProcess
 from .registry import SdlRegistry
+from .runner import run
 from .signal import SdlSignal
 from .state import SdlState, star, start, wait
 from .state_machine import SdlStateMachine, on
@@ -53,6 +51,8 @@ __all__ = [
     "SdlStateMachine",
     "SdlSystem",
     "SdlTimer",
+    # Run a program
+    "run",
     # Handler decorator
     "on",
     # Logging categories
@@ -68,12 +68,9 @@ __all__ = [
     "SdlStopSignal",
     "SdlStoppingSignal",
     # Exceptions
-    "InvalidStateError",
-    "ProcessNotFoundError",
     "QueueError",
     "SdlError",
     "SignalDeliveryError",
-    "StateTransitionError",
     "TimerError",
     "ValidationError",
 ]

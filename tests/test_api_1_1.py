@@ -66,7 +66,7 @@ def system() -> SdlSystem:
 
 async def drain(system: SdlSystem) -> None:
     while not system._get_queue().empty():
-        await system._process_signal(await system.get_next_signal())
+        await system._process_signal(await system._get_next_signal())
 
 
 class TestOnDecorator:
@@ -164,7 +164,7 @@ class TestEventRegistration:
 class TestDefaultStop:
     async def test_stop_without_handler_unregisters(self, system: SdlSystem) -> None:
         player = await Player.create(None, system=system)
-        player.start_timer(Tick.create(), 1000)
+        player.start_timer(Tick.create(), delay=1)
         await player.stop()
         await drain(system)
 
@@ -175,7 +175,7 @@ class TestDefaultStop:
         class Careful(Player):
             @on(BUSY, SdlStoppingSignal)
             async def cleanup(self, _: SdlSignal) -> None:
-                self.stop_process()
+                self.terminate()
 
         player = await Careful.create(None, system=system)
         await player.stop()

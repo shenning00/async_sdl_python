@@ -1,0 +1,99 @@
+# Migrating from 1.0 to 2.0
+
+## Must change
+
+### Programs that use `loop.run_forever()`
+
+`system.run()` returns when the system stops, but no longer stops the asyncio event loop. Without this change, your program will not exit.
+
+```python
+# Before
+loop = asyncio.new_event_loop()
+loop.create_task(main())
+loop.run_forever()
+
+# After
+asyncio.run(main())
+```
+
+### Passing `system`
+
+`system` must be passed by keyword, including to `super().__init__()`.
+
+```python
+# Before
+def __init__(self, parent_pid, config_data=None, system=None):
+    super().__init__(parent_pid, config_data, system)
+
+# After
+def __init__(self, parent_pid, config_data=None, *, system):
+    super().__init__(parent_pid, config_data, system=system)
+```
+
+### Logging
+
+Importing PySDL no longer turns on logging, so only warnings and errors are shown. To see everything, as before:
+
+```python
+SdlLogger.configure()
+```
+
+If you use `logging.basicConfig()`, call it before `SdlLogger.configure()`.
+
+### Registry
+
+Each system has its own registry. `SdlRegistry()` now creates a separate, empty one.
+
+```python
+# Before
+SdlRegistry().add("database", self.pid())
+
+# After
+self._system.registry.add("database", self.pid())
+```
+
+`get()` returns `None` for an unknown name instead of raising `KeyError`.
+
+### Removed names
+
+| Removed | Use instead |
+|---|---|
+| `process.input(signal)` | `process.output(signal, destination)`, or `system.output(signal)` after `signal.set_dst(pid)` |
+| `SdlSystem.enqueue()` | `system.output(signal)` |
+| `InvalidStateError`, `ProcessNotFoundError`, `StateTransitionError` | Nothing. They were never raised |
+| `SdlSystem.ready_list` | Nothing. It had no effect |
+| `lookup_transition()`, `incr_instance()`, `get_next_signal()`, `expire()`, and `SdlTimer.start()`, `expire()`, `expired()` | Nothing. They are internal |
+
+## Check your code for these
+
+- **Handlers must use `async def`.** Others are rejected when registered.
+- **`output()` sends a copy.** The original signal's `src()` and `dst()` are left unchanged.
+- **Handlers no longer match subclasses of their signal.** Register each signal class, or use `SdlStarSignal`.
+- **`stop()` stops a process that has no `SdlStoppingSignal` handler.** Before, it had no effect.
+- **States with the same name are equal.**
+- **Signals and timers take `data`, not `_data`,** as a keyword argument.
+
+## Deprecated
+
+These still work, with a `DeprecationWarning`:
+
+| Deprecated | Use instead |
+|---|---|
+| `start_timer(timer, 1500)` | `start_timer(timer, delay=1.5)`. Note the change to **seconds** |
+| `start_timer_abs(timer, seconds)` | `start_timer(timer, at=datetime)` |
+| `process.stop_process()` | `process.terminate()` |
+| `system.startTimer()`, `system.stopTimer()` | `system.start_timer()`, `system.stop_timer()` |
+
+If you override `stop_process()`, override `terminate()` instead.
+
+## Shorter ways
+
+These are optional. The longer forms are not deprecated.
+
+| Longer | Shorter |
+|---|---|
+| `Worker.create(self.pid(), config, system=self._system)` | `self.spawn(Worker, config)` |
+| `main()` with `SdlSystem()`, `create()`, `run()`, and `asyncio.run()` | `pysdl.run(Worker)` |
+| `idle = SdlState("idle")` in a class | `idle = SdlState()` |
+| `self.start_timer(Timeout.create(), delay=5)` | `self.start_timer(Timeout, delay=5)` |
+| `_init_state_machine()` with `_event()` | `@on(state, signal)` on each handler |

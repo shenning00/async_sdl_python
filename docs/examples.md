@@ -50,7 +50,7 @@ class PingPongProcess(SdlProcess):
 
     _count: int = 0
 
-    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, system=None):
+    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.peer_pid = config_data.get("peer_pid") if config_data else None
 
@@ -88,7 +88,7 @@ class PingPongProcess(SdlProcess):
 
     async def wait_stopping(self, signal: SdlSignal) -> None:
         """Handle stopping signal."""
-        self.stop_process()
+        self.terminate()
         self._system.stop()
 
     def _init_state_machine(self) -> None:
@@ -102,6 +102,8 @@ class PingPongProcess(SdlProcess):
 
 async def main():
     """Create two ping-pong processes."""
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system instance
     system = SdlSystem()
 
@@ -156,25 +158,25 @@ class TrafficLight(SdlProcess):
         """Initialize to red."""
         SdlLogger.info("🔴 RED LIGHT")
         # Start 5-second timer
-        self.start_timer(self.AutoTimer.create(), 5000)
+        self.start_timer(self.AutoTimer.create(), delay=5)
         await self.next_state(self.state_red)
 
     async def red_timer(self, signal):
         """Red -> Green."""
         SdlLogger.info("🟢 GREEN LIGHT")
-        self.start_timer(self.AutoTimer.create(), 5000)
+        self.start_timer(self.AutoTimer.create(), delay=5)
         await self.next_state(self.state_green)
 
     async def green_timer(self, signal):
         """Green -> Yellow."""
         SdlLogger.info("🟡 YELLOW LIGHT")
-        self.start_timer(self.AutoTimer.create(), 2000)  # Shorter yellow
+        self.start_timer(self.AutoTimer.create(), delay=2)  # Shorter yellow
         await self.next_state(self.state_yellow)
 
     async def yellow_timer(self, signal):
         """Yellow -> Red."""
         SdlLogger.info("🔴 RED LIGHT")
-        self.start_timer(self.AutoTimer.create(), 5000)
+        self.start_timer(self.AutoTimer.create(), delay=5)
         await self.next_state(self.state_red)
 
     def _init_state_machine(self):
@@ -187,6 +189,8 @@ class TrafficLight(SdlProcess):
 
 async def main():
     """Run traffic light for 30 seconds."""
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system instance
     system = SdlSystem()
 
@@ -260,19 +264,19 @@ class CoffeeMaker(SdlProcess):
     async def idle_brew_request(self, signal):
         """Start brewing process."""
         SdlLogger.info("🌡️  Heating water...")
-        self.start_timer(self.HeatingTimer.create(), 3000)  # 3 seconds
+        self.start_timer(self.HeatingTimer.create(), delay=3)  # 3 seconds
         await self.next_state(self.state_heating)
 
     async def heating_timer(self, signal):
         """Water heated, start brewing."""
         SdlLogger.info("💧 Brewing coffee...")
-        self.start_timer(self.BrewingTimer.create(), 5000)  # 5 seconds
+        self.start_timer(self.BrewingTimer.create(), delay=5)  # 5 seconds
         await self.next_state(self.state_brewing)
 
     async def brewing_timer(self, signal):
         """Coffee ready, keep warm."""
         SdlLogger.info("✅ Coffee ready!")
-        self.start_timer(self.WarmerTimer.create(), 10000)  # Keep warm 10s
+        self.start_timer(self.WarmerTimer.create(), delay=10)  # Keep warm 10s
         await self.next_state(self.state_ready)
 
     async def ready_warmer_timer(self, signal):
@@ -292,6 +296,8 @@ class CoffeeMaker(SdlProcess):
 
 async def main():
     """Test coffee maker."""
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system instance
     system = SdlSystem()
 
@@ -367,7 +373,7 @@ class WorkerProcess(SdlProcess):
         """Perform work."""
         SdlLogger.info(f"⚙️  Worker {self.pid()} working...")
         # Simulate work with 2-second timer
-        self.start_timer(self.WorkTimer.create(), 2000)
+        self.start_timer(self.WorkTimer.create(), delay=2)
         await self.next_state(self.state_working)
 
     async def working_timer(self, signal):
@@ -390,7 +396,7 @@ class SupervisorProcess(SdlProcess):
 
     state_managing = SdlState("managing")
 
-    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, system=None):
+    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.children = SdlChildrenManager()
         self.work_items = 10  # Total work to distribute
@@ -402,7 +408,7 @@ class SupervisorProcess(SdlProcess):
 
         # Create 3 workers
         for i in range(3):
-            worker = await WorkerProcess.create(self.pid(), system=self._system)
+            worker = await self.spawn(WorkerProcess)
             self.children.register(worker, worker_id=i, status="idle")
             SdlLogger.info(f"   Created worker {i}")
 
@@ -448,6 +454,8 @@ class SupervisorProcess(SdlProcess):
 
 async def main():
     """Run supervisor with workers."""
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system instance
     system = SdlSystem()
 
@@ -483,7 +491,7 @@ import asyncio
 from typing import Optional, Any
 from pysdl import (
     SdlSingletonProcess, SdlProcess, SdlSignal, SdlState,
-    SdlSystem, SdlStartSignal, SdlLogger, SdlRegistry
+    SdlSystem, SdlStartSignal, SdlLogger
 )
 from pysdl.state import start
 
@@ -511,8 +519,7 @@ class DatabaseService(SdlSingletonProcess):
         SdlLogger.info("💾 Database Service: Connected!")
 
         # Register in name registry
-        registry = SdlRegistry()
-        registry.add("database", self.pid())
+        self._system.registry.add("database", self.pid())
 
         await self.next_state(self.state_connected)
 
@@ -541,15 +548,14 @@ class ClientProcess(SdlProcess):
 
     state_waiting = SdlState("waiting")
 
-    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, system=None):
+    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.client_id = config_data
 
     async def start_handler(self, signal):
         """Send query to database."""
         # Look up database service
-        registry = SdlRegistry()
-        db_pid = registry.get("database")
+        db_pid = self._system.registry.get("database")
 
         if db_pid:
             SdlLogger.info(f"🔍 Client {self.client_id}: Sending query")
@@ -572,6 +578,8 @@ class ClientProcess(SdlProcess):
 
 async def main():
     """Test singleton database service."""
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system instance
     system = SdlSystem()
 
@@ -601,7 +609,7 @@ if __name__ == "__main__":
 ### What It Demonstrates
 
 - **Singleton pattern**: Only one database instance
-- **SdlRegistry**: Name-based process lookup
+- **system.registry**: Name-based process lookup
 - **Service pattern**: Centralized resource
 - **Multiple clients**: Many processes using one service
 - **Request-response**: Query and result signals
@@ -645,7 +653,7 @@ class ServerProcess(SdlProcess):
     state_idle = SdlState("idle")
     state_processing = SdlState("processing")
 
-    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, system=None):
+    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.current_request = None
 
@@ -666,8 +674,8 @@ class ServerProcess(SdlProcess):
         }
 
         # Simulate processing with timer
-        processing_time = random.randint(1000, 3000)
-        self.start_timer(self.ProcessingTimer.create(), processing_time)
+        processing_time = random.uniform(1, 3)  # Seconds
+        self.start_timer(self.ProcessingTimer.create(), delay=processing_time)
         await self.next_state(self.state_processing)
 
     async def processing_timer(self, signal):
@@ -704,7 +712,7 @@ class ClientProcess(SdlProcess):
 
     state_waiting = SdlState("waiting")
 
-    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, system=None):
+    def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None, *, system):
         super().__init__(parent_pid, config_data, system=system)
         self.server_pid = config_data.get("server_pid") if config_data else None
         self.request_id = random.randint(1000, 9999)
@@ -717,7 +725,7 @@ class ClientProcess(SdlProcess):
         await self.output(request, self.server_pid)
 
         # Start timeout timer
-        self.start_timer(self.TimeoutTimer.create(), 5000)
+        self.start_timer(self.TimeoutTimer.create(), delay=5)
         await self.next_state(self.state_waiting)
 
     async def waiting_response(self, signal):
@@ -745,6 +753,8 @@ class ClientProcess(SdlProcess):
 
 async def main():
     """Test request-response pattern."""
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system instance
     system = SdlSystem()
 
@@ -782,6 +792,7 @@ This example shows how to use star state handlers for safety-critical operations
 
 ```python
 import asyncio
+from pysdl.logger import SdlLogger
 from pysdl.process import SdlProcess
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, star, start
@@ -834,6 +845,8 @@ class MotorController(SdlProcess):
 
 
 async def main():
+    SdlLogger.configure()  # Show PySDL's log output
+
     # Create system
     system = SdlSystem()
 

@@ -100,7 +100,7 @@ class TestIntegration:
 
         async def handle_stopping(self, _: SdlSignal) -> None:
             """Handle stopping signal."""
-            self.stop_process()
+            self.terminate()
 
     @pytest.mark.asyncio
     async def test_ping_pong_scenario(self, sdl_system, run_until) -> None:
@@ -140,7 +140,7 @@ class TestIntegration:
                 await self.next_state(self.state_stopping)
 
             async def handle_stopping(self, _: SdlSignal) -> None:
-                self.stop_process()
+                self.terminate()
 
         # Create process
         process = await TestProcess.create(None, system=sdl_system)
@@ -178,7 +178,7 @@ class TestIntegration:
                 self._event(self.state_waiting, self.TimeoutTimer, self.handle_timeout)
 
             async def handle_start(self, _: SdlSignal) -> None:
-                self.start_timer(self.TimeoutTimer.create(), 20)
+                self.start_timer(self.TimeoutTimer.create(), delay=0.02)
                 await self.next_state(self.state_waiting)
 
             async def handle_timeout(self, _: SdlSignal) -> None:
@@ -259,9 +259,9 @@ class TestIntegration:
                 self.state_running = state_running
 
             async def handle_start(self, _: SdlSignal) -> None:
-                self.start_timer(self.Timer1.create(), 30)
-                self.start_timer(self.Timer2.create(), 60)
-                self.start_timer(self.Timer3.create(), 1)
+                self.start_timer(self.Timer1.create(), delay=0.03)
+                self.start_timer(self.Timer2.create(), delay=0.06)
+                self.start_timer(self.Timer3.create(), delay=0.001)
                 await self.next_state(self.state_running)
 
             async def handle_timer1(self, _: SdlSignal) -> None:

@@ -162,7 +162,7 @@ class TestSdlProcess:
 
         assert result is True
         sent = [
-            await sdl_system.get_next_signal()
+            await sdl_system._get_next_signal()
             for _ in range(sdl_system._get_queue().qsize())
         ][-1]
         assert sent.src() == sender.pid()
@@ -184,7 +184,7 @@ class TestSdlProcess:
         process = await self.TestProcess.create(None, system=sdl_system)
         timer = SdlTimer.create()
 
-        process.start_timer(timer, 1000)  # 1 second
+        process.start_timer(timer, delay=1)  # 1 second
 
         assert process.pid() in sdl_system.timer_map
         assert timer in sdl_system.timer_map[process.pid()]
@@ -199,7 +199,7 @@ class TestSdlProcess:
         with pytest.raises(
             ValidationError, match="timer must be an instance of SdlTimer"
         ):
-            process.start_timer("not a timer", 1000)  # type: ignore
+            process.start_timer("not a timer", delay=1)  # type: ignore
 
     @pytest.mark.asyncio
     async def test_process_stop_timer(self, sdl_system) -> None:
@@ -207,7 +207,7 @@ class TestSdlProcess:
         process = await self.TestProcess.create(None, system=sdl_system)
         timer = SdlTimer.create()
 
-        process.start_timer(timer, 1000)
+        process.start_timer(timer, delay=1)
         assert timer in sdl_system.timer_map[process.pid()]
 
         process.stop_timer(timer)
@@ -239,7 +239,7 @@ class TestSdlProcess:
         pid = process.pid()
         assert pid in sdl_system.proc_map
 
-        process.stop_process()
+        process.terminate()
         assert pid not in sdl_system.proc_map
 
     @pytest.mark.asyncio
@@ -248,7 +248,7 @@ class TestSdlProcess:
         process = await self.TestProcess.create(None, system=sdl_system)
         signal = SdlSignal.create()
 
-        await process.input(signal)
+        await process._input(signal)
         assert not sdl_system._get_queue().empty()
 
     @pytest.mark.asyncio
@@ -259,7 +259,7 @@ class TestSdlProcess:
         with pytest.raises(
             ValidationError, match="signal must be an instance of SdlSignal"
         ):
-            await process.input("not a signal")  # type: ignore
+            await process._input("not a signal")  # type: ignore
 
     @pytest.mark.asyncio
     async def test_process_save_signal(self, sdl_system) -> None:
@@ -274,7 +274,7 @@ class TestSdlProcess:
         """Test looking up transition handlers."""
         process = self.TestProcess(None, system=sdl_system)
         process._init_state_machine()  # Initialize state machine manually
-        handler = process.lookup_transition(SdlStartSignal.create())
+        handler = process._lookup_transition(SdlStartSignal.create())
         assert handler == process.handle_start
 
     def test_process_lookup_transition_not_found(self, sdl_system) -> None:
@@ -284,7 +284,7 @@ class TestSdlProcess:
             pass
 
         process = self.TestProcess(None, system=sdl_system)
-        handler = process.lookup_transition(UnknownSignal.create())
+        handler = process._lookup_transition(UnknownSignal.create())
         assert handler is None
 
     def test_process_lookup_transition_none_signal(self, sdl_system) -> None:
@@ -294,7 +294,7 @@ class TestSdlProcess:
         with pytest.raises(
             ValidationError, match="Cannot lookup transition for None signal"
         ):
-            process.lookup_transition(None)
+            process._lookup_transition(None)
 
     @pytest.mark.asyncio
     async def test_process_with_config_data(self, sdl_system) -> None:
@@ -419,7 +419,7 @@ class TestSdlProcess:
         timer = SdlTimer.create()
 
         with pytest.raises(TimerError, match="Timer duration cannot be negative"):
-            process.start_timer(timer, -1000)
+            process.start_timer(timer, delay=-1)
 
     @pytest.mark.asyncio
     async def test_process_start_timer_abs(self, sdl_system) -> None:
@@ -480,7 +480,7 @@ class TestSdlProcess:
         timer = SdlTimer.create()
 
         # Start timer
-        process.start_timer(timer, 1000)
+        process.start_timer(timer, delay=1)
 
         # Mock system.stop_timer to raise exception
         original_stop = sdl_system.stop_timer

@@ -96,7 +96,7 @@ async def worker(system: SdlSystem) -> Worker:
 
 async def drain(system: SdlSystem) -> None:
     while not system._get_queue().empty():
-        await system._process_signal(await system.get_next_signal())
+        await system._process_signal(await system._get_next_signal())
 
 
 class TestTimers:
@@ -104,13 +104,13 @@ class TestTimers:
         self, system: SdlSystem, worker: Worker
     ) -> None:
         with patch("pysdl.process.time", return_value=1000.0):
-            worker.start_timer(Tick.create(), 250)
+            worker.start_timer(Tick.create(), delay=0.25)
 
-        await system.expire(1_000_249)
+        await system._expire(1_000_249)
         await drain(system)
         assert worker.received == []
 
-        await system.expire(1_000_250)
+        await system._expire(1_000_250)
         await drain(system)
         assert [type(s) for s in worker.received] == [Tick]
         assert worker.received[0].src() == worker.pid()
@@ -118,7 +118,7 @@ class TestTimers:
     async def test_stop_with_equal_timer(
         self, system: SdlSystem, worker: Worker
     ) -> None:
-        worker.start_timer(Tick.create(), 1000)
+        worker.start_timer(Tick.create(), delay=1)
         worker.stop_timer(Tick.create())
 
         assert system.timer_map == {}
@@ -126,8 +126,8 @@ class TestTimers:
     async def test_handled_timer_is_no_longer_active(
         self, system: SdlSystem, worker: Worker
     ) -> None:
-        worker.start_timer(Tick.create(), 0)
-        await system.expire(sys.maxsize)
+        worker.start_timer(Tick.create(), delay=0)
+        await system._expire(sys.maxsize)
         await drain(system)
 
         assert len(worker.received) == 1
@@ -138,10 +138,10 @@ class TestTimers:
     ) -> None:
         first = await Service.create(None, system=system)
         await drain(system)
-        first.start_timer(Tick.create(), 0)
-        await system.expire(sys.maxsize)
+        first.start_timer(Tick.create(), delay=0)
+        await system._expire(sys.maxsize)
 
-        first.stop_process()
+        first.terminate()
         second = await Service.create(None, system=system)
         await drain(system)
 
@@ -204,7 +204,7 @@ class TestMainLoop:
         run_until: Any,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        await system.enqueue(Message.create())
+        await system._enqueue(Message.create())
         await worker.output(Message.create(), worker)
         await run_until(system, lambda: worker.received)
 
@@ -213,9 +213,9 @@ class TestMainLoop:
     @pytest.mark.parametrize(
         ("method", "error", "logged"),
         [
-            ("get_next_signal", QueueError("lost"), "Queue error in main loop"),
+            ("_get_next_signal", QueueError("lost"), "Queue error in main loop"),
             ("_process_signal", RuntimeError("lost"), "Unexpected error in main loop"),
-            ("expire", RuntimeError("lost"), "Error processing timer expiration"),
+            ("_expire", RuntimeError("lost"), "Error processing timer expiration"),
         ],
     )
     async def test_survives_internal_error(
@@ -248,7 +248,7 @@ class TestMainLoop:
     async def test_keyboard_interrupt_stops(
         self, system: SdlSystem, caplog: pytest.LogCaptureFixture
     ) -> None:
-        with patch.object(system, "expire", side_effect=KeyboardInterrupt):
+        with patch.object(system, "_expire", side_effect=KeyboardInterrupt):
             assert await system.run() is True
         assert "Keyboard interrupt received" in caplog.text
 
@@ -274,9 +274,9 @@ class TestLogOutput:
     ) -> None:
         process = await Worker.create("Parent(1.1)", system=system)
         await drain(system)
-        process.start_timer(Tick.create(), 1000)
+        process.start_timer(Tick.create(), delay=1)
         await process.output(Message.create(), "Gone(9.9)")
-        process.stop_process()
+        process.terminate()
 
         def rows(event: str) -> list[str]:
             return [m for m in caplog.messages if m.startswith(f"|{event} ")]
@@ -333,7 +333,7 @@ class TestLogOutput:
             patch.object(queue, "get", side_effect=RuntimeError("broken")),
             pytest.raises(QueueError),
         ):
-            await system.get_next_signal()
+            await system._get_next_signal()
 
         assert any(m.startswith("Failed to enqueue signal") for m in caplog.messages)
         assert "Failed to deliver signal" in caplog.text
@@ -361,12 +361,38 @@ class TestLoggerDefaults:
             check=True,
         ).stdout.strip()
 
-    def test_everything_enabled_by_default(self) -> None:
+    def test_import_leaves_logging_alone(self) -> None:
         output = self.run_python(
-            "from pysdl import SdlLogger as L; c = L.get_configuration();"
+            "import logging, pysdl; root = logging.getLogger();"
+            "log = logging.getLogger('pysdl');"
+            "print(root.handlers, root.level == logging.WARNING, log.handlers);"
+            "pysdl.SdlLogger.info('hidden')"
+        )
+        assert output == "[] True []"
+
+    def test_configure_shows_everything_on_stdout(self) -> None:
+        output = self.run_python(
+            "from pysdl import SdlLogger as L; L.configure(); L.configure();"
+            "L.debug('visible'); c = L.get_configuration();"
             "print(c['level'], len(c['categories']), all(c['categories'].values()))"
         )
-        assert output == f"DEBUG {len(LogCategory)} True"
+        message, config = output.splitlines()
+        assert message.endswith("visible")
+        assert config == f"DEBUG {len(LogCategory)} True"
+
+    def test_configure_respects_application_logging(self) -> None:
+        output = self.run_python(
+            "import logging, sys; from pysdl import SdlLogger as L;"
+            "logging.basicConfig(stream=sys.stdout, format='APP %(message)s');"
+            "L.configure(level='INFO'); L.info('once')"
+        )
+        assert output == "APP once"
+
+    def test_environment_applies_to_plain_messages(self) -> None:
+        code = "from pysdl import SdlLogger as L; L.info('hello')"
+        assert self.run_python(code) == ""
+        assert self.run_python(code, SDL_LOG_LEVEL="INFO").endswith("hello")
+        assert self.run_python(code, SDL_LOG_LEVEL="ERROR") == ""
 
     def test_environment_is_applied_on_first_use(self) -> None:
         output = self.run_python(

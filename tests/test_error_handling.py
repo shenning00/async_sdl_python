@@ -9,12 +9,9 @@ import asyncio
 import pytest
 
 from pysdl.exceptions import (
-    InvalidStateError,
-    ProcessNotFoundError,
     QueueError,
     SdlError,
     SignalDeliveryError,
-    StateTransitionError,
     TimerError,
     ValidationError,
 )
@@ -61,7 +58,7 @@ class ErrorTestProcess(SdlProcess):
         await self.next_state(self.state_running)
 
     async def stop_handler(self, signal: SdlSignal) -> None:
-        self.stop_process()
+        self.terminate()
 
     async def error_handler(self, signal: SdlProcessNotExistSignal) -> None:
         # Just handle the error
@@ -89,19 +86,6 @@ class TestCustomExceptions:
         assert error.message == "Test error"
         assert isinstance(error, Exception)
 
-    def test_process_not_found_error(self):
-        """Test ProcessNotFoundError"""
-        error = ProcessNotFoundError("TestProcess(1.0)")
-        assert "TestProcess(1.0)" in str(error)
-        assert error.pid == "TestProcess(1.0)"
-        assert isinstance(error, SdlError)
-
-    def test_process_not_found_error_with_message(self):
-        """Test ProcessNotFoundError with custom message"""
-        error = ProcessNotFoundError("TestProc", "Custom error message")
-        assert str(error) == "Custom error message"
-        assert error.pid == "TestProc"
-
     def test_signal_delivery_error(self):
         """Test SignalDeliveryError"""
         error = SignalDeliveryError("TestProcess(1.0)", signal="TestSignal")
@@ -124,37 +108,6 @@ class TestCustomExceptions:
         error = SignalDeliveryError("TestProcess(1.0)", "Custom delivery error")
         assert str(error) == "Custom delivery error"
         assert error.destination == "TestProcess(1.0)"
-
-    def test_state_transition_error(self):
-        """Test StateTransitionError"""
-        error = StateTransitionError("idle", "TestSignal", "TestProcess")
-        assert "idle" in str(error)
-        assert "TestSignal" in str(error)
-        assert "TestProcess" in str(error)
-        assert error.current_state == "idle"
-        assert error.signal == "TestSignal"
-
-    def test_state_transition_error_no_process(self):
-        """Test StateTransitionError without process parameter"""
-        error = StateTransitionError("idle", "TestSignal")
-        assert "idle" in str(error)
-        assert "TestSignal" in str(error)
-        assert error.current_state == "idle"
-        assert error.signal == "TestSignal"
-        assert error.process == ""
-        # Should have default message without process name
-        expected = "Invalid state transition: no handler for signal 'TestSignal' in state 'idle'"
-        assert str(error) == expected
-
-    def test_state_transition_error_with_custom_message(self):
-        """Test StateTransitionError with custom message"""
-        error = StateTransitionError(
-            "idle", "TestSignal", "TestProc", "Custom transition error"
-        )
-        assert str(error) == "Custom transition error"
-        assert error.current_state == "idle"
-        assert error.signal == "TestSignal"
-        assert error.process == "TestProc"
 
     def test_timer_error(self):
         """Test TimerError"""
@@ -179,12 +132,6 @@ class TestCustomExceptions:
         error = TimerError("Timer1", "Specific timeout error")
         assert str(error) == "Specific timeout error"
         assert error.timer == "Timer1"
-
-    def test_invalid_state_error(self):
-        """Test InvalidStateError"""
-        error = InvalidStateError("bad_state")
-        assert "bad_state" in str(error)
-        assert error.state == "bad_state"
 
     def test_queue_error(self):
         """Test QueueError"""
@@ -231,7 +178,7 @@ class TestSystemErrorHandling:
     async def test_enqueue_none_signal(self, sdl_system):
         """Test enqueuing None signal raises ValidationError"""
         with pytest.raises(ValidationError) as exc_info:
-            await sdl_system.enqueue(None)
+            await sdl_system._enqueue(None)
         assert "signal" in str(exc_info.value).lower()
 
     @pytest.mark.asyncio
@@ -258,7 +205,7 @@ class TestSystemErrorHandling:
         await asyncio.sleep(0)  # Let start signal process
 
         # Consume the start signal from queue
-        start_signal = await sdl_system.get_next_signal()
+        start_signal = await sdl_system._get_next_signal()
         assert isinstance(start_signal, SdlStartSignal)
 
         # Send signal to nonexistent destination
@@ -270,7 +217,7 @@ class TestSystemErrorHandling:
 
         # Check that error signal was sent back to source
         # The error signal should be in the queue
-        error_signal = await sdl_system.get_next_signal()
+        error_signal = await sdl_system._get_next_signal()
         assert isinstance(error_signal, SdlProcessNotExistSignal)
         assert error_signal.get_data("destination") == "NonExistent(1.0)"
         assert error_signal.get_data("source") == source.pid()
@@ -347,14 +294,14 @@ class TestProcessErrorHandling:
         """Test starting None timer raises ValidationError"""
         process = await ErrorTestProcess.create(None, system=sdl_system)
         with pytest.raises(ValidationError):
-            process.start_timer(None, 1000)  # type: ignore
+            process.start_timer(None, delay=1)  # type: ignore
 
     @pytest.mark.asyncio
     async def test_start_timer_invalid_type(self, sdl_system):
         """Test starting invalid timer type raises ValidationError"""
         process = await ErrorTestProcess.create(None, system=sdl_system)
         with pytest.raises(ValidationError):
-            process.start_timer("not_a_timer", 1000)  # type: ignore
+            process.start_timer("not_a_timer", delay=1)  # type: ignore
 
     @pytest.mark.asyncio
     async def test_start_timer_negative_duration(self, sdl_system):
@@ -362,7 +309,7 @@ class TestProcessErrorHandling:
         process = await ErrorTestProcess.create(None, system=sdl_system)
         timer = SdlTimer.create()
         with pytest.raises(TimerError) as exc_info:
-            process.start_timer(timer, -1000)
+            process.start_timer(timer, delay=-1)
         assert "negative" in str(exc_info.value).lower()
 
     @pytest.mark.asyncio
@@ -388,21 +335,21 @@ class TestProcessErrorHandling:
         """Test looking up transition for None signal raises ValidationError"""
         process = await ErrorTestProcess.create(None, system=sdl_system)
         with pytest.raises(ValidationError):
-            process.lookup_transition(None)
+            process._lookup_transition(None)
 
     @pytest.mark.asyncio
     async def test_input_none_signal(self, sdl_system):
         """Test inputting None signal raises ValidationError"""
         process = await ErrorTestProcess.create(None, system=sdl_system)
         with pytest.raises(ValidationError):
-            await process.input(None)  # type: ignore
+            await process._input(None)  # type: ignore
 
     @pytest.mark.asyncio
     async def test_input_invalid_signal_type(self, sdl_system):
         """Test inputting invalid signal type raises ValidationError"""
         process = await ErrorTestProcess.create(None, system=sdl_system)
         with pytest.raises(ValidationError):
-            await process.input("not_a_signal")  # type: ignore
+            await process._input("not_a_signal")  # type: ignore
 
 
 class TestStateMachineErrorHandling:
@@ -524,7 +471,7 @@ class TestErrorSignals:
         await asyncio.sleep(0)
 
         # Consume the start signal from queue
-        start_signal = await sdl_system.get_next_signal()
+        start_signal = await sdl_system._get_next_signal()
         assert isinstance(start_signal, SdlStartSignal)
 
         # Transition to state that handles error signals
@@ -538,7 +485,7 @@ class TestErrorSignals:
         assert result is False
 
         # Error signal should be in queue
-        error_signal = await sdl_system.get_next_signal()
+        error_signal = await sdl_system._get_next_signal()
         assert isinstance(error_signal, SdlProcessNotExistSignal)
         assert error_signal.dst() == source.pid()
         assert error_signal.get_data("destination") == "Ghost(1.0)"
@@ -567,7 +514,7 @@ class TestErrorRecovery:
                 raise RuntimeError("Intentional crash")
 
             async def stop_handler(self, signal: SdlSignal) -> None:
-                self.stop_process()
+                self.terminate()
 
         process = await CrashingProcess.create(None, system=sdl_system)
         await asyncio.sleep(0)
@@ -576,8 +523,8 @@ class TestErrorRecovery:
         await process.output(TestSignal.create(), process.pid())
 
         # Process the crashing signal - should not crash the test
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
+        signal = await sdl_system._get_next_signal()
+        handler = process._lookup_transition(signal)
         assert handler is not None
 
         # The handler will raise, but we catch it in run()

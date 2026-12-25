@@ -6,6 +6,8 @@ state machines throughout the PySDL framework.
 
 from __future__ import annotations
 
+from pysdl.exceptions import ValidationError
+
 
 class SdlState:
     """Base SDL state class.
@@ -13,19 +15,33 @@ class SdlState:
     Represents a state in a finite state machine. States are used to define
     process behavior and transition logic based on incoming signals.
 
+    A state created without a name takes the name of the class attribute it is
+    assigned to.
+
     Attributes:
-        _name: Internal state identifier.
+        _name: Internal state identifier, or None if not named yet.
+
+    Example:
+        >>> class Door(SdlProcess):
+        ...     closed = SdlState()
+        >>> Door.closed.name()
+        'closed'
     """
 
-    _name: str
+    _name: str | None
 
-    def __init__(self, name: str) -> None:
-        """Initialize a state with a name.
+    def __init__(self, name: str | None = None) -> None:
+        """Initialize a state.
 
         Args:
-            name: The state identifier.
+            name: The state identifier. May be left out for class attributes.
         """
         self._name = name
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        """Take the attribute's name, unless the state already has one."""
+        if self._name is None:
+            self._name = name
 
     def __str__(self) -> str:
         """Return string representation of the state.
@@ -33,17 +49,23 @@ class SdlState:
         Returns:
             The state name.
         """
-        return f"{self.name()}"
+        return "<unnamed>" if self._name is None else self._name
 
     def __eq__(self, other: object) -> bool:
         """States are equal when their names are equal."""
         if not isinstance(other, SdlState):
             return NotImplemented
+        if self._name is None:
+            return self is other
         return self._name == other._name
 
     def __hash__(self) -> int:
-        """Hash by name, consistent with equality."""
-        return hash(self._name)
+        """Hash by name, consistent with equality.
+
+        Raises:
+            ValidationError: If the state has no name yet
+        """
+        return hash(self.name())
 
     def __format__(self, formatspec: str) -> str:
         """Format the state name.
@@ -54,22 +76,34 @@ class SdlState:
         Returns:
             Formatted state name.
         """
-        return format(str(self.name()), formatspec)
+        return format(str(self), formatspec)
 
     def id(self) -> str:
         """Get the state identifier.
 
         Returns:
             The state identifier string.
+
+        Raises:
+            ValidationError: If the state has no name yet
         """
-        return self._name
+        return self.name()
 
     def name(self) -> str:
         """Get the state name.
 
         Returns:
             The state name string.
+
+        Raises:
+            ValidationError: If the state has no name yet
         """
+        if self._name is None:
+            raise ValidationError(
+                "state",
+                "State has no name. Assign it to a class attribute, "
+                "or use SdlState('name')",
+            )
         return self._name
 
     def _set_name(self, _name: str) -> None:

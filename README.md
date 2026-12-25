@@ -54,60 +54,54 @@ export PYTHONPATH=/path/to/async_sdl_python:$PYTHONPATH
 Here's a simple ping-pong example demonstrating the core concepts:
 
 ```python
-import asyncio
-from pysdl import (
-    SdlProcess, SdlSignal, SdlState, SdlSystem, SdlStartSignal,
-    start
-)
+import pysdl
+from pysdl import SdlProcess, SdlSignal, SdlStartSignal, SdlState, SdlTimer, on, start
 
 
-class PingSignal(SdlSignal):
-    """A ping signal."""
-    def dumpdata(self):
-        return "Ping!"
+class Ping(SdlSignal):
+    """A ping, sent back and forth."""
 
 
-class PingPongProcess(SdlProcess):
-    """Process that responds to ping signals."""
-
-    state_wait_ping = SdlState("wait_ping")
-
-    def __init__(self, parent_pid, peer_pid=None, system=None):
-        super().__init__(parent_pid, system=system)
-        self.peer_pid = peer_pid
-
-    async def start_StartTransition(self, _):
-        """Initial state: send ping to peer if available."""
-        if self.peer_pid:
-            await self.output(PingSignal.create(), self.peer_pid)
-        await self.next_state(self.state_wait_ping)
-
-    async def wait_ping_PingSignal(self, signal):
-        """Respond to ping by sending it back."""
-        await self.output(signal, signal.src())
-
-    def _init_state_machine(self):
-        """Define the state machine."""
-        self._event(start, SdlStartSignal, self.start_StartTransition)
-        self._event(self.state_wait_ping, PingSignal, self.wait_ping_PingSignal)
-        self._done()
+class PauseTimer(SdlTimer):
+    """Wait before replying."""
 
 
-async def main():
-    """Create processes and run the system."""
-    # Create a system instance
-    system = SdlSystem()
+class Player(SdlProcess):
+    """Returns each ping after a pause."""
 
-    # Create processes with the system instance
-    p1 = await PingPongProcess.create(None, system=system)
-    p2 = await PingPongProcess.create(None, p1.pid(), system=system)
+    @on(start, Ping)
+    async def receive(self, signal):
+        print(f"{self.pid()} received ping {signal.data}")
+        self.ping = signal
+        self.start_timer(PauseTimer, delay=0.5)
 
-    # Run the system
-    await system.run()
+    @on(start, PauseTimer)
+    async def reply(self, _):
+        await self.output(Ping.create(self.ping.data + 1), self.ping.src())
+
+
+class Game(SdlProcess):
+    """Starts the game, and stops it after a few pings."""
+
+    playing = SdlState()
+
+    @on(start, SdlStartSignal)
+    async def begin(self, _):
+        self.player = await self.spawn(Player)
+        await self.output(Ping.create(1), self.player)
+        await self.next_state(self.playing)
+
+    @on(playing, Ping)
+    async def receive(self, signal):
+        print(f"{self.pid()} received ping {signal.data}")
+        if signal.data >= 5:
+            self._system.stop()
+        else:
+            await self.output(Ping.create(signal.data + 1), self.player)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    pysdl.run(Game)
 ```
 
 ## Core Concepts
@@ -162,6 +156,7 @@ async_sdl_python/
 │   ├── __init__.py         # Public API exports
 │   ├── system.py           # Event loop and system management
 │   ├── process.py          # Process base classes
+│   ├── runner.py           # run() entry point
 │   ├── signal.py           # Signal base class
 │   ├── state.py            # State representation
 │   ├── state_machine.py    # FSM implementation
@@ -261,6 +256,9 @@ Future enhancements under consideration:
 - [ ] Integration with popular async frameworks
 
 ## Version History
+
+- **2.0.0** (unreleased) - Bug fixes and API cleanup **[BREAKING CHANGES]**
+  - See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) to upgrade and [CHANGELOG.md](CHANGELOG.md) for details
 
 - **1.0.0** (2024-10-26) - Instance-based system **[BREAKING CHANGES]**
   - Refactored `SdlSystem` from static class to instance-based
