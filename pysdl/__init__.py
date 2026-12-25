@@ -8,6 +8,7 @@ the actor model with processes, signals, and state machines.
 from __future__ import annotations
 
 # Core components
+from .block import SdlBlock
 from .children_manager import SdlChildrenManager
 
 # Exceptions
@@ -40,6 +41,7 @@ from .timer import SdlTimer
 
 __all__ = [
     # Core components
+    "SdlBlock",
     "SdlChildrenManager",
     "SdlIdGenerator",
     "SdlLogger",

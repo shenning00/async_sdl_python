@@ -20,6 +20,8 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - `SdlSystem(on_error=...)`, called when a signal handler raises an exception
 - `SdlSystem.registry`, and `SdlRegistry.remove()`
 - `SdlProcess.terminate()`
+- `SdlBlock`, a process that owns everything created inside it. When it stops, they all
+  stop too
 - `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
 - `SdlProcess.output()` accepts a process as well as a PID
 - `SdlProcess.system`, the system a process belongs to

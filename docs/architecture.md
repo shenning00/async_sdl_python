@@ -160,6 +160,8 @@ Process termination follows these steps:
 4. **Cleanup**: Handler calls `self.terminate()`
 5. **Unregister**: Process removed from `proc_map` and its timers are stopped
 
+Children of an ordinary process keep running. If the process is an `SdlBlock`, its contents are asked to stop before step 3, and anything still inside is terminated in step 5.
+
 ## State Machine Pattern
 
 ### Finite State Machine (FSM) Design
@@ -700,6 +702,8 @@ class SupervisorProcess(SdlProcess):
         # Track children (optional)
         self.children = [child1.pid(), child2.pid()]
 ```
+
+To have the children stop with their parent, derive it from `SdlBlock` instead. See [SdlBlock](api_reference.md#sdlblock).
 
 ### Custom Logging
 

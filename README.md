@@ -115,6 +115,7 @@ Processes are independent actors that:
 - Communicate only through signals (messages)
 - Execute state transitions in response to signals
 - Can create child processes
+- Can own everything created inside them, as an `SdlBlock`
 - Can start and stop timers
 
 ### Signals (Messages)
@@ -158,6 +159,7 @@ async_sdl_python/
 │   ├── __init__.py         # Public API exports
 │   ├── system.py           # Event loop and system management
 │   ├── process.py          # Process base classes
+│   ├── block.py            # Processes that own what they create
 │   ├── runner.py           # run() entry point
 │   ├── signal.py           # Signal base class
 │   ├── state.py            # State representation

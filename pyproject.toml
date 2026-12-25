@@ -166,6 +166,9 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "T201",    # print() found (acceptable in demo/example)
 ]
 # Ignore certain rules in source files that access private members intentionally
+"pysdl/block.py" = [
+    "SLF001",  # Private member access (drives the processes it owns)
+]
 "pysdl/process.py" = [
     "SLF001",  # Private member access (needed for _id and _register)
 ]

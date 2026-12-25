@@ -8,7 +8,7 @@ import inspect
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
 from time import monotonic
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pysdl.exceptions import (
     TimerError,
@@ -25,6 +25,9 @@ from pysdl.system_signals import (
     SdlStoppingSignal,
 )
 from pysdl.timer import SdlTimer
+
+if TYPE_CHECKING:
+    from pysdl.block import SdlBlock
 
 T = TypeVar("T", bound="SdlProcess")
 TimerT = TypeVar("TimerT", bound=SdlTimer)
@@ -54,6 +57,9 @@ class SdlProcess:
 
     # True once the process is unregistered from its system
     _terminated: bool = False
+
+    # The innermost block that the process was created in
+    _block: SdlBlock | None = None
 
     @classmethod
     async def create(
@@ -222,13 +228,19 @@ class SdlProcess:
             running instance, whose parent does not change
 
         Raises:
-            ValidationError: If process_type is not a process class
+            ValidationError: If process_type is not a process class, or if this
+                process has stopped and is a block or was created in one
         """
         if not (
             isinstance(process_type, type) and issubclass(process_type, SdlProcess)
         ):
             raise ValidationError(
                 "process_type", "process_type must be a subclass of SdlProcess"
+            )
+        if self._terminated and self._enclosing_block() is not None:
+            # The block could not own the new process, so nothing would stop it
+            raise ValidationError(
+                "process", f"{self.pid()} has stopped, so it cannot create processes"
             )
         return await process_type.create(self.pid(), config_data, system=self._system)
 
@@ -486,6 +498,13 @@ class SdlProcess:
             )
 
         return found
+
+    def _enclosing_block(self) -> SdlBlock | None:
+        """The block that owns what this process creates."""
+        return self._block
+
+    def _unregistered(self) -> None:
+        """Called by the system when the process has been unregistered."""
 
     async def _default_stop(self, _: SdlSignal) -> None:
         self.terminate()

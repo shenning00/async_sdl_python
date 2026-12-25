@@ -173,8 +173,12 @@ class SdlSystem:
             raise ValidationError("pid", f"Process has invalid PID: {pid}")
 
         if pid not in self.proc_map:
+            parent = self.proc_map.get(process.get_parent() or "")
             self.proc_map[pid] = process
             process._terminated = False
+            process._block = parent._enclosing_block() if parent else None
+            if process._block is not None:
+                process._block._add_member(process)
             SdlLogger.event("Registered", process, pid, pid)
             return True
 
@@ -185,9 +189,9 @@ class SdlSystem:
         """Unregister a process from this system instance.
 
         Removes the process from proc_map, stops all its timers, and removes its
-        names from the registry. Signals that
-        are still queued for it are dropped when their turn comes, without an error
-        signal to the sender.
+        names from the registry. If it is a block, everything in it is terminated.
+        Signals that are still queued for it are dropped when their turn comes,
+        without an error signal to the sender.
 
         Args:
             process: The process to unregister
@@ -230,6 +234,10 @@ class SdlSystem:
             for timer in expiries:
                 timer._cancelled = True
 
+        if process._block is not None:
+            process._block._remove_member(process)
+        process._unregistered()
+
         return True
 
     async def _enqueue(self, signal: SdlSignal) -> None:
@@ -251,6 +259,14 @@ class SdlSystem:
         except Exception as e:
             SdlLogger.warning(f"Failed to enqueue signal {signal}: {e}")
             raise QueueError(f"Failed to enqueue signal: {e}") from e
+
+    def _post(self, process: SdlProcess, signal: SdlSignal) -> None:
+        """Queue a signal from a process to itself, without having to await."""
+        signal.set_dst(process.pid())
+        signal.set_src(process.pid())
+        signal._receiver = process
+        self._get_queue().put_nowait(signal)
+        self._wake()
 
     def _requeue(self, process: SdlProcess, signals: list[SdlSignal]) -> None:
         """Put signals that a process saved back at the front of the queue.
