@@ -42,7 +42,7 @@ The PySDL framework consists of these primary classes:
 ## `run()`
 
 ```python
-pysdl.run(process_type, config_data=None, *, on_error=None) -> None
+pysdl.run(process_type, config_data=None, *, on_error=None, on_trace=None) -> None
 ```
 
 Create a system with one root process, and run it until a process calls `self.system.stop()`.
@@ -51,6 +51,7 @@ Create a system with one root process, and run it until a process calls `self.sy
 - `process_type`: Class of the root process
 - `config_data`: Optional configuration data for the root process
 - `on_error`: Called when a signal handler raises, as in [`SdlSystem`](#sdlsystem)
+- `on_trace`: Called each time something happens, as in [Tracing](#tracing)
 
 **Raises:**
 - `RuntimeError`: If an asyncio event loop is already running. Create an `SdlSystem` and await its `run()` method instead
@@ -132,6 +133,7 @@ class SdlSystem:
     timer_map: Dict[str, List[SdlTimer]]  # Active timers (read-only copy)
     registry: SdlRegistry                 # Names of this system's processes
     on_error: Callable | None             # Called when a handler raises
+    on_trace: Callable | None             # Called each time something happens
     _queue: asyncio.Queue[SdlSignal] | None  # Lazily initialized signal queue
     _stop: bool                            # Stop flag
 ```
@@ -139,13 +141,14 @@ class SdlSystem:
 ### Constructor
 
 ```python
-def __init__(self, *, on_error=None)
+def __init__(self, *, on_error=None, on_trace=None)
 ```
 
 Creates a new SDL system instance with empty registries.
 
 **Parameters:**
 - `on_error`: Optional function or coroutine function, called as `on_error(process, signal, exception)` when a signal handler raises. The error and its traceback are logged first. The system keeps running unless the hook stops it. If a handler awaits something that was cancelled, `exception` is an `SdlError` whose `__cause__` is the `CancelledError` (Python 3.11 and later; before that, `run()` ends)
+- `on_trace`: Optional function, called with an [`SdlTrace`](#tracing) each time something happens
 
 **Stop on the first error:**
 ```python
@@ -157,6 +160,50 @@ system.on_error = lambda process, signal, error: system.stop()
 ```python
 system = SdlSystem()
 ```
+
+### Tracing
+
+Set `system.on_trace` to a function to follow what happens in a system, for example in a debugging tool. It is called with an `SdlTrace` for each signal, change of state, and process that starts or stops. Set it to `None` to stop. When it is not set, tracing costs next to nothing.
+
+```python
+last_signal = {}
+
+def show(trace):
+    if trace.event == "handled":
+        last_signal[trace.process] = trace.signal
+    elif trace.event == "state":
+        cause = last_signal.get(trace.process)
+        print(f"{trace.process}: {trace.old_state} -> {trace.state}",
+              f"({cause.name()})" if cause else "")
+    elif trace.event == "stopped":
+        last_signal.pop(trace.process, None)
+
+system.on_trace = show
+```
+
+| `event` | Meaning |
+|---|---|
+| `"created"` | A process was registered |
+| `"sent"` | A signal was queued for a process. This includes timers that expire, and signals from the system |
+| `"handled"` | A process is about to run its handler for a signal. Changes of state that the handler makes come after this |
+| `"saved"` | A process keeps a signal for later, because of `save_signal()` or because no condition holds. It is not sent again, but handled, saved, or dropped when its turn comes |
+| `"dropped"` | A signal will not be handled. Its destination does not exist or has stopped, no handler applies, or its timer or work was stopped |
+| `"state"` | A process changed its state |
+| `"stopped"` | A process was unregistered. Signals that it had saved are not reported again |
+
+| Attribute | Meaning |
+|---|---|
+| `event` | What happened |
+| `time` | When, in seconds on the clock of `time.monotonic()` |
+| `process` | The process it happened to. For a signal that is the receiver, or `None` if there is no such process |
+| `state` | The state that process is in now |
+| `old_state` | The state it was in before. Only for `"state"` |
+| `signal` | The signal, with its `src()`, `dst()`, and `data`. It is the same object in every event about it, so `"sent"` can be matched with `"handled"` |
+
+- The function runs in the middle of things, so it should only take note and return quickly. It must not be `async`
+- An error it raises is logged, and does not affect the system
+- There is one function per system. To have several, set one that calls the others
+- Keeping traces also keeps their processes and signals in memory
 
 ### Instance Methods
 

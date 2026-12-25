@@ -221,7 +221,9 @@ class SdlProcess:
 
         if state != self._state:
             SdlLogger.state(self, self._state, state)
-            self._state = state
+            old_state, self._state = self._state, state
+            if self._system.on_trace is not None:
+                self._system._trace("state", self, old_state=old_state)
             saved, self._save_signals = self._save_signals, []
             for signal in saved:
                 signal._waiting = False
@@ -678,14 +680,8 @@ class SdlProcess:
         Called after each signal that the process handles, so the next one follows
         when this one has been handled. That keeps them in order.
         """
-        if any(s._waiting and s._cancelled for s in self._save_signals):
-            self._save_signals = [
-                s for s in self._save_signals if not (s._waiting and s._cancelled)
-            ]
-            self._waiting_count = sum(s._waiting for s in self._save_signals)
-
         for index, signal in enumerate(self._save_signals):
-            if signal._waiting and not self._must_wait(signal):
+            if signal._waiting and (signal._cancelled or not self._must_wait(signal)):
                 del self._save_signals[index]
                 signal._waiting = False
                 self._waiting_count -= 1
@@ -708,6 +704,8 @@ class SdlProcess:
         if isinstance(signal, SdlTimer) and signal.src() == self.pid():
             self._system._track_expiry(self, signal)
         self._save_signals.append(signal)
+        if self._system.on_trace is not None:
+            self._system._trace("saved", self, signal)
 
 
 S = TypeVar("S", bound="SdlSingletonProcess")

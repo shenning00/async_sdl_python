@@ -29,6 +29,8 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
   handler applies, the signal waits until one does
 - `state_diagram(process_type)`, which describes a process class as a Mermaid diagram, and
   `@on(state, signal, to=...)` to declare the states a handler leads to
+- `SdlSystem(on_trace=...)`, called with an `SdlTrace` for each signal, change of state,
+  and process that starts or stops
 - `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
 - `SdlProcess.output()` accepts a process as well as a PID
 - `SdlProcess.system`, the system a process belongs to

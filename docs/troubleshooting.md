@@ -394,6 +394,14 @@ def _init_state_machine(self):
     SdlLogger.info("State machine complete")
 ```
 
+### Trace the System
+
+To have a function called for every signal and change of state, set [`system.on_trace`](api_reference.md#tracing):
+
+```python
+system.on_trace = print
+```
+
 ### Use Python Debugger
 
 ```python

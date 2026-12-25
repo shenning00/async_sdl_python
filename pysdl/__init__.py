@@ -41,6 +41,7 @@ from .system_signals import (
     SdlWorkFailedSignal,
 )
 from .timer import SdlTimer
+from .trace import SdlTrace
 from .work import SdlWork
 
 __all__ = [
@@ -57,6 +58,7 @@ __all__ = [
     "SdlStateMachine",
     "SdlSystem",
     "SdlTimer",
+    "SdlTrace",
     "SdlWork",
     # Run a program
     "run",

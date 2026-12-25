@@ -167,6 +167,7 @@ async_sdl_python/
 │   ├── state.py            # State representation
 │   ├── state_machine.py    # FSM implementation
 │   ├── diagram.py          # State diagrams of process classes
+│   ├── trace.py            # Reports for debugging tools
 │   ├── timer.py            # Timer implementation
 │   ├── work.py             # Background work
 │   ├── logger.py           # Event logging

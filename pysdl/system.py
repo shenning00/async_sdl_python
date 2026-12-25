@@ -27,10 +27,12 @@ from .logger import SdlLogger
 from .registry import SdlRegistry
 from .system_signals import SdlProcessNotExistSignal
 from .timer import SdlTimer
+from .trace import SdlTrace, TraceEvent, TraceHook
 
 if TYPE_CHECKING:
     from pysdl.process import SdlProcess
     from pysdl.signal import SdlSignal
+    from pysdl.state import SdlState
 
 # Called with the process, the signal, and the exception its handler raised
 ErrorHook = Callable[["SdlProcess", "SdlSignal", Exception], object]
@@ -94,6 +96,8 @@ class SdlSystem:
         proc_map: Registry mapping process IDs to SdlProcess instances.
         registry: Names for looking up this system's processes.
         on_error: Called when a signal handler raises an exception.
+        on_trace: Called with an SdlTrace for each signal, change of state, and
+            process that starts or stops.
         _timers: Active timers.
         _queued_timers: Expired timers that are queued or saved.
         _heaps: Timers ordered by when they are due, one heap for the monotonic
@@ -108,7 +112,9 @@ class SdlSystem:
         _loop: The asyncio event loop that run() is using. None if not running.
     """
 
-    def __init__(self, *, on_error: ErrorHook | None = None) -> None:
+    def __init__(
+        self, *, on_error: ErrorHook | None = None, on_trace: TraceHook | None = None
+    ) -> None:
         """Initialize a new independent SDL system instance.
 
         Args:
@@ -116,9 +122,14 @@ class SdlSystem:
                 the signal, and the exception when a signal handler raises. The
                 error is logged first, and the system keeps running unless the
                 hook stops it.
+            on_trace: Function called with an SdlTrace each time something happens,
+                for debugging tools. It runs in the middle of things, so it should
+                only take note and return quickly. It can be set or removed at any
+                time.
         """
         self.registry = SdlRegistry()
         self.on_error = on_error
+        self.on_trace = on_trace
         self.proc_map: dict[str, SdlProcess] = {}
         self._timers: _TimerMap = {}
         self._queued_timers: _ExpiryMap = {}
@@ -179,6 +190,8 @@ class SdlSystem:
             process._block = parent._enclosing_block() if parent else None
             if process._block is not None:
                 process._block._add_member(process)
+            if self.on_trace is not None:
+                self._trace("created", process)
             SdlLogger.event("Registered", process, pid, pid)
             return True
 
@@ -236,6 +249,9 @@ class SdlSystem:
             for timer in expiries:
                 timer._cancelled = True
 
+        if was_registered and self.on_trace is not None:
+            self._trace("stopped", process)
+
         parent = self.proc_map.get(process.get_parent() or "")
         if was_registered and parent is not None:
             parent._child_stopped(process)
@@ -264,6 +280,8 @@ class SdlSystem:
         except Exception as e:
             SdlLogger.warning(f"Failed to enqueue signal {signal}: {e}")
             raise QueueError(f"Failed to enqueue signal: {e}") from e
+        if self.on_trace is not None:
+            self._trace("sent", signal._receiver, signal)
 
     def _post(
         self, process: SdlProcess, signal: SdlSignal, src: SdlProcess | None = None
@@ -280,6 +298,8 @@ class SdlSystem:
         signal._receiver = process
         self._get_queue().put_nowait(signal)
         self._wake()
+        if self.on_trace is not None:
+            self._trace("sent", process, signal)
 
     def _requeue(self, process: SdlProcess, signals: list[SdlSignal]) -> None:
         """Put signals that a process saved back at the front of the queue.
@@ -350,6 +370,8 @@ class SdlSystem:
             # Send error signal back to source if it exists
             src = signal.src()
             SdlLogger.warning(f"Signal {signal.name()} to nonexistent process {dst}")
+            if self.on_trace is not None:
+                self._trace("dropped", None, signal)
 
             if src and src in self.proc_map:
                 error_signal = SdlProcessNotExistSignal(
@@ -527,32 +549,73 @@ class SdlSystem:
             ValidationError: If signal validation fails
         """
         if signal._cancelled:
+            if self.on_trace is not None:
+                self._trace("dropped", signal._receiver, signal)
+            # It may have been waiting for a condition, with others behind it
+            owner = signal._receiver
+            if owner is not None and owner._waiting_count and not owner._terminated:
+                owner._release_waiting()
             return
         if isinstance(signal, SdlTimer):
             # Being handled now, so it can no longer be cancelled
             self._forget_expiry(signal)
 
-        receiver, signal._receiver = signal._receiver, None
-        process = self.lookup_proc_map(signal.dst())  # type: ignore
+        process = self._take_receiver(signal)
         if process is None:
-            SdlLogger.warning(f"Signal destination process not found: {signal.dst()}")
-            return
-        if receiver is not None and receiver is not process:
-            SdlLogger.warning(
-                f"Signal {signal.name()} was for a stopped process: {signal.dst()}"
-            )
             return
 
         signal_handler = process._lookup_transition(signal)
         if signal_handler is None:
             SdlLogger.signal("SdlSig-NA", signal, process)
+            if self.on_trace is not None:
+                self._trace("dropped", process, signal)
         else:
             SdlLogger.signal("SdlSig", signal, process)
+            # A signal that has to wait is reported as saved instead
+            if self.on_trace is not None and (
+                signal_handler != process._wait_for_condition
+            ):
+                self._trace("handled", process, signal)
             await self._call_handler(process, signal, signal_handler)
 
         # A signal that has started to wait does not change any condition
         if process._waiting_count and not signal._waiting and not process._terminated:
             process._release_waiting()
+
+    def _take_receiver(self, signal: SdlSignal) -> SdlProcess | None:
+        """Get the process to handle a signal, unless it has stopped."""
+        receiver, signal._receiver = signal._receiver, None
+        process = self.lookup_proc_map(signal.dst())  # type: ignore
+        if process is not None and (receiver is None or receiver is process):
+            return process
+
+        if process is None:
+            SdlLogger.warning(f"Signal destination process not found: {signal.dst()}")
+        else:
+            SdlLogger.warning(
+                f"Signal {signal.name()} was for a stopped process: {signal.dst()}"
+            )
+        if self.on_trace is not None:
+            self._trace("dropped", receiver, signal)
+        return None
+
+    def _trace(
+        self,
+        event: TraceEvent,
+        process: SdlProcess | None,
+        signal: SdlSignal | None = None,
+        old_state: SdlState | None = None,
+    ) -> None:
+        """Call the on_trace hook. Check that there is one first, which is faster."""
+        if self.on_trace is None:
+            return
+        state = None if process is None else process.current_state()
+        try:
+            self.on_trace(
+                SdlTrace(event, monotonic(), process, state, old_state, signal)
+            )
+        except Exception as e:
+            SdlLogger.error(f"Error in on_trace hook: {e}", e)
 
     async def _call_handler(
         self,
