@@ -13,10 +13,12 @@ from unittest.mock import patch
 import pytest
 
 from pysdl import (
+    SdlError,
     SdlProcess,
     SdlSignal,
     SdlSingletonProcess,
     SdlStarSignal,
+    SdlStartSignal,
     SdlState,
     SdlStoppingSignal,
     SdlSystem,
@@ -347,3 +349,226 @@ class TestTimerOrder:
         process.stop_timer(self.tick(1))
         await run_until(system, lambda: self.numbers(process))
         assert self.numbers(process) == [2]
+
+
+class TestTerminatedProcess:
+    async def test_cannot_start_timers(
+        self, system: SdlSystem, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        process = await CatchAll.create(None, system=system)
+        process.terminate()
+        process.start_timer(Tick, delay=60)
+
+        assert system.timer_map == {}
+        assert "process has terminated" in caplog.text
+
+    async def test_can_start_timers_if_registered_again(
+        self, system: SdlSystem
+    ) -> None:
+        process = await CatchAll.create(None, system=system)
+        process.terminate()
+        system.register(process)
+        process.start_timer(Tick, delay=60)
+        assert list(system.timer_map) == [process.pid()]
+
+    async def test_names_are_removed(self, system: SdlSystem) -> None:
+        process = await CatchAll.create(None, system=system)
+        other = await CatchAll.create(None, system=system)
+        system.registry.add("pid", process.pid())
+        system.registry.add("process", process)
+        system.registry.add("other", other.pid())
+        system.registry.add("number", 7)
+        process.terminate()
+
+        assert system.registry.get("pid") is None
+        assert system.registry.get("process") is None
+        assert system.registry.get("other") == other.pid()
+        assert system.registry.get("number") == 7
+
+    async def test_replaced_singleton_leaves_names_alone(
+        self, system: SdlSystem
+    ) -> None:
+        old = await Service.create(None, system=system)
+        old.terminate()
+        new = await Service.create(None, system=system)
+        system.registry.add("service", new.pid())
+        old.terminate()
+        assert system.registry.get("service") == new.pid()
+
+
+class TestSavedExpiry:
+    """Timers that expire in the start state are saved until Go."""
+
+    class Waiter(Saver):
+        restart = False
+
+        @on(start, Tick)
+        async def keep_tick(self, signal: SdlSignal) -> None:
+            if self.restart:
+                self.start_timer(Tick, delay=5)
+            await self.save_signal(signal)
+
+        @on(Saver.ready, Tick)
+        async def on_tick(self, signal: SdlSignal) -> None:
+            self.received.append(("tick", signal.src()))
+
+    async def saved(self, system: SdlSystem) -> TestSavedExpiry.Waiter:
+        waiter = await self.Waiter.create(None, system=system)
+        waiter.start_timer(Tick, delay=0)
+        await system._expire(sys.maxsize)
+        await drain(system)
+        assert len(waiter._save_signals) == 1
+        return waiter
+
+    async def release(self, system: SdlSystem, waiter: Waiter) -> int:
+        await waiter.output(Go.create(), waiter)
+        await drain(system)
+        return len(waiter.received)
+
+    async def test_handled_if_not_stopped(self, system: SdlSystem) -> None:
+        waiter = await self.saved(system)
+        assert await self.release(system, waiter) == 1
+        assert system._queued_timers == {}
+
+    async def test_stop_cancels_it(self, system: SdlSystem) -> None:
+        waiter = await self.saved(system)
+        waiter.stop_timer(Tick.create())
+        assert await self.release(system, waiter) == 0
+        assert system._queued_timers == {}
+
+    async def test_stop_cancels_it_after_the_state_change(
+        self, system: SdlSystem
+    ) -> None:
+        waiter = await self.saved(system)
+        await waiter.next_state(waiter.ready)
+        waiter.stop_timer(Tick.create())
+        await drain(system)
+        assert waiter.received == []
+
+    async def test_restart_cancels_it(self, system: SdlSystem) -> None:
+        waiter = await self.saved(system)
+        waiter.start_timer(Tick, delay=60)
+        assert await self.release(system, waiter) == 0
+        assert list(system.timer_map) == [waiter.pid()]
+
+    @pytest.mark.parametrize(("stop", "expected"), [(False, 2), (True, 0)])
+    async def test_expiry_saved_after_a_restart(
+        self, system: SdlSystem, *, stop: bool, expected: int
+    ) -> None:
+        waiter = await self.Waiter.create(None, system=system)
+        waiter.start_timer(Tick, delay=0)
+        for restart in (True, False):
+            waiter.restart = restart
+            await system._expire(sys.maxsize)
+            await drain(system)
+        if stop:
+            waiter.stop_timer(Tick.create())
+        assert await self.release(system, waiter) == expected
+
+    async def test_cancelled_expiry_can_be_started_as_a_timer(
+        self, system: SdlSystem
+    ) -> None:
+        waiter = await self.saved(system)
+        expiry = waiter._save_signals[0]
+        assert isinstance(expiry, SdlTimer)
+        waiter.start_timer(expiry, delay=0)
+        await waiter.next_state(waiter.ready)
+        await drain(system)
+        assert waiter.received == []
+
+        await system._expire(sys.maxsize)
+        await drain(system)
+        assert len(waiter.received) == 1
+
+    async def test_terminated_process_leaves_nothing(self, system: SdlSystem) -> None:
+        waiter = await self.saved(system)
+        [expiry] = waiter._save_signals
+        waiter.terminate()
+        await waiter.save_signal(expiry)
+        assert system._queued_timers == {}
+
+
+class AwaitsCancelled(SdlProcess):
+    """Awaits a task that was cancelled."""
+
+    @on(start, SdlStartSignal)
+    async def begin(self, _: SdlSignal) -> None:
+        task = asyncio.create_task(asyncio.sleep(60))
+        task.cancel()
+        await task
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="cannot be told apart")
+class TestCancelledTask:
+    async def test_other_processes_keep_running(self, run_until: Any) -> None:
+        errors: list[tuple[SdlProcess, Exception]] = []
+        system = SdlSystem(on_error=lambda p, _, e: errors.append((p, e)))
+        failing = await AwaitsCancelled.create(None, system=system)
+        other = await CatchAll.create(None, system=system)
+        await run_until(system, lambda: other.received)
+
+        [(process, error)] = errors
+        assert process is failing
+        assert isinstance(error, SdlError)
+        assert isinstance(error.__cause__, asyncio.CancelledError)
+
+    async def test_in_error_hook(
+        self, run_until: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        async def hook(*_: Any) -> None:
+            raise asyncio.CancelledError
+
+        system = SdlSystem(on_error=hook)
+        await AwaitsCancelled.create(None, system=system)
+        other = await CatchAll.create(None, system=system)
+        await run_until(system, lambda: other.received)
+        assert "on_error hook awaited something" in caplog.text
+
+
+class Sleeper(SdlProcess):
+    """Has a handler that does not finish."""
+
+    @on(start, SdlStartSignal)
+    async def begin(self, _: SdlSignal) -> None:
+        await asyncio.sleep(60)
+
+
+class Fails(SdlProcess):
+    """Has a handler that raises."""
+
+    @on(start, SdlStartSignal)
+    async def begin(self, _: SdlSignal) -> None:
+        raise RuntimeError
+
+
+class TestStoppingTheSystem:
+    @pytest.mark.parametrize("process_type", [Sleeper, Fails])
+    async def test_run_can_be_cancelled_in_a_handler_or_hook(
+        self, process_type: type[SdlProcess]
+    ) -> None:
+        async def hook(*_: Any) -> None:
+            await asyncio.sleep(60)
+
+        system = SdlSystem(on_error=hook)
+        await process_type.create(None, system=system)
+        runner = asyncio.create_task(system.run())
+        await asyncio.sleep(0.02)
+        assert not runner.done()
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(runner, 1)
+
+    async def test_extra_stop_does_not_end_the_next_run(
+        self, system: SdlSystem, run_until: Any
+    ) -> None:
+        process = await CatchAll.create(None, system=system)
+        await run_until(system, lambda: process.received)
+        system.stop()
+        process.start_timer(Tick, delay=0.05)
+        await run_until(
+            system, lambda: any(isinstance(s, Tick) for s in process.received)
+        )
+
+    async def test_process_has_its_system(self, system: SdlSystem) -> None:
+        process = await CatchAll.create(None, system=system)
+        assert process.system is system

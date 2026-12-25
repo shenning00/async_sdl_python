@@ -274,7 +274,7 @@ class TestSdlSystemErrorPaths:
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
 
-        # Mock stop_timer to raise ValidationError
+        # Mock _remove_active to raise ValidationError
         with patch.object(
             sdl_system, "stop_timer", side_effect=ValidationError("timer", "Test error")
         ):
@@ -446,7 +446,7 @@ class TestSdlSystemErrorPaths:
 
     @pytest.mark.asyncio
     async def test_expire_stop_timer_failure_logs_warning(self, sdl_system) -> None:
-        """Test expire logs warning when stop_timer raises exception.
+        """Test expire logs warning when _remove_active raises exception.
 
         Covers lines 438-440: Exception handling when removing expired timer.
         """
@@ -462,10 +462,12 @@ class TestSdlSystemErrorPaths:
         process = TestProcess(None, system=sdl_system)
         sdl_system.proc_map["Process(0.0)"] = process
 
-        # Mock stop_timer to raise exception
+        # Mock _remove_active to raise exception
         with (
             patch.object(
-                sdl_system, "stop_timer", side_effect=RuntimeError("Cannot stop timer")
+                sdl_system,
+                "_remove_active",
+                side_effect=RuntimeError("Cannot stop timer"),
             ),
             patch("pysdl.system.SdlLogger.warning") as mock_warning,
         ):
@@ -481,7 +483,7 @@ class TestSdlSystemErrorPaths:
     async def test_expire_already_stopped_timer_logs_warning(self, sdl_system) -> None:
         """Test expire logs warning when timer was already stopped.
 
-        Covers line 438: Warning when stop_timer returns False.
+        Covers line 438: Warning when _remove_active returns False.
         """
         # Create a valid expired timer
         timer = SdlTimer.create()
@@ -495,8 +497,8 @@ class TestSdlSystemErrorPaths:
         process = TestProcess(None, system=sdl_system)
         sdl_system.proc_map["Process(0.0)"] = process
 
-        # Mock stop_timer to return False (already stopped)
-        with patch.object(sdl_system, "stop_timer", return_value=False):
+        # Mock _remove_active to return False (already stopped)
+        with patch.object(sdl_system, "_remove_active", return_value=False):
             with patch("pysdl.system.SdlLogger.warning") as mock_warning:
                 await sdl_system._expire(200)
 

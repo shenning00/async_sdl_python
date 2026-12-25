@@ -18,7 +18,7 @@ def run(
     """Create a system with one root process, and run it until it is stopped.
 
     The root process can create others with spawn(). Any process ends the program
-    with self._system.stop().
+    with self.system.stop().
 
     This starts an asyncio event loop. In a program that already has one, create
     an SdlSystem and await its run() method instead.

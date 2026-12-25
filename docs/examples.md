@@ -89,7 +89,7 @@ class PingPongProcess(SdlProcess):
     async def wait_stopping(self, signal: SdlSignal) -> None:
         """Handle stopping signal."""
         self.terminate()
-        self._system.stop()
+        self.system.stop()
 
     def _init_state_machine(self) -> None:
         self._event(start, SdlStartSignal, self.start_StartTransition)
@@ -283,7 +283,7 @@ class CoffeeMaker(SdlProcess):
         """Coffee cooled down."""
         SdlLogger.info("❄️  Coffee cooled, discarding")
         await self.next_state(self.state_idle)
-        self._system.stop()
+        self.system.stop()
 
     def _init_state_machine(self):
         self._event(start, SdlStartSignal, self.start_handler)
@@ -444,7 +444,7 @@ class SupervisorProcess(SdlProcess):
             await self.distribute_work()
         elif self.work_completed >= 10:  # All work done
             SdlLogger.info("🎉 All work completed!")
-            self._system.stop()
+            self.system.stop()
 
     def _init_state_machine(self):
         self._event(start, SdlStartSignal, self.start_handler)
@@ -519,7 +519,7 @@ class DatabaseService(SdlSingletonProcess):
         SdlLogger.info("💾 Database Service: Connected!")
 
         # Register in name registry
-        self._system.registry.add("database", self.pid())
+        self.system.registry.add("database", self.pid())
 
         await self.next_state(self.state_connected)
 
@@ -555,7 +555,7 @@ class ClientProcess(SdlProcess):
     async def start_handler(self, signal):
         """Send query to database."""
         # Look up database service
-        db_pid = self._system.registry.get("database")
+        db_pid = self.system.registry.get("database")
 
         if db_pid:
             SdlLogger.info(f"🔍 Client {self.client_id}: Sending query")
@@ -841,7 +841,7 @@ class MotorController(SdlProcess):
         print(f"EMERGENCY STOP from state: {self.current_state()}")
         await self.next_state(self.state_stopping)
         # Perform emergency shutdown procedures
-        self._system.stop()
+        self.system.stop()
 
 
 async def main():

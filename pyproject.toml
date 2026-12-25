@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -42,6 +42,9 @@ Homepage = "https://github.com/shenning00/async_sdl_python"
 "Bug Tracker" = "https://github.com/shenning00/async_sdl_python/issues"
 Documentation = "https://github.com/shenning00/async_sdl_python/tree/main/docs"
 "Source Code" = "https://github.com/shenning00/async_sdl_python"
+
+[tool.setuptools.package-data]
+pysdl = ["py.typed"]
 
 [tool.ruff]
 # Set line length to match Black's default

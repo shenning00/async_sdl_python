@@ -11,21 +11,25 @@ Example:
         system.registry.add("database", db_process.pid())
 
         # Look up the service from another process
-        db_pid = self._system.registry.get("database")
+        db_pid = self.system.registry.get("database")
         if db_pid is not None:
             await self.output(query, db_pid)
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pysdl.process import SdlProcess
 
 
 class SdlRegistry:
     """Maps names to process IDs or other values.
 
     Each system has its own registry, available as system.registry, or as
-    self._system.registry inside a process.
+    self.system.registry inside a process. When a process is stopped, names for
+    its PID are removed.
     """
 
     def __init__(self) -> None:
@@ -64,3 +68,14 @@ class SdlRegistry:
             return False
         del self._registry[key]
         return True
+
+    def _remove_process(self, process: SdlProcess) -> None:
+        """Remove every name for a process, whether by its PID or the process."""
+        pid = process.pid()
+        names = [
+            name
+            for name, value in self._registry.items()
+            if value is process or (isinstance(value, str) and value == pid)
+        ]
+        for name in names:
+            del self._registry[name]

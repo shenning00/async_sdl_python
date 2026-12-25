@@ -83,7 +83,7 @@ class HelloProcess(SdlProcess):
     async def begin(self, signal):
         """Called when the process starts."""
         SdlLogger.info("Hello from PySDL!")
-        self._system.stop()
+        self.system.stop()
 
 
 if __name__ == "__main__":
@@ -104,7 +104,7 @@ The output includes `Hello from PySDL!`, along with PySDL's own log of processes
 - **Process**: A class that inherits from `SdlProcess`
 - **`@on(state, signal)`**: Marks the method that handles a signal in a state
 - **`start` and `SdlStartSignal`**: Every process begins in the `start` state and receives this signal first
-- **`pysdl.run()`**: Creates a system with one root process and runs it until something calls `self._system.stop()`
+- **`pysdl.run()`**: Creates a system with one root process and runs it until something calls `self.system.stop()`
 
 ---
 
@@ -141,7 +141,7 @@ class GreeterProcess(SdlProcess):
     @on(start, GreetingSignal)
     async def finish(self, signal):
         SdlLogger.info(f"{self.pid()} received: {signal.data}")
-        self._system.stop()
+        self.system.stop()
 
 
 if __name__ == "__main__":
@@ -215,7 +215,7 @@ class Controller(SdlProcess):
 
     @on(start, DoneSignal)
     async def finish(self, signal):
-        self._system.stop()
+        self.system.stop()
 
 
 if __name__ == "__main__":
@@ -267,7 +267,7 @@ class CoffeeMaker(SdlProcess):
     @on(brewing, CoffeeTimer)
     async def ready(self, signal):
         SdlLogger.info("Coffee is ready! ☕")
-        self._system.stop()
+        self.system.stop()
 
 
 if __name__ == "__main__":
@@ -342,7 +342,7 @@ class SupervisorProcess(SdlProcess):
         self.work_completed += 1
         SdlLogger.info(f"Work completed: {self.work_completed}/3")
         if self.work_completed == self.children.get_count():
-            self._system.stop()
+            self.system.stop()
 
 
 if __name__ == "__main__":
@@ -368,7 +368,7 @@ Instead of `@on`, you can define transitions in a method. This is useful when th
 ```python
 class HelloProcess(SdlProcess):
     async def begin(self, signal):
-        self._system.stop()
+        self.system.stop()
 
     def _init_state_machine(self):
         self._event(start, SdlStartSignal, self.begin)
@@ -412,7 +412,7 @@ class RobustProcess(SdlProcess):
     async def emergency_stop(self, signal):
         """Called regardless of current state."""
         await self.cleanup()
-        self._system.stop()
+        self.system.stop()
 ```
 
 ### The Star Signal
@@ -716,7 +716,7 @@ await self.stop()  # Graceful
 self.terminate()  # Immediate
 
 # Stopping system
-self._system.stop()  # From within a process
+self.system.stop()  # From within a process
 
 # Logging
 SdlLogger.configure()  # Needed to see output below WARNING

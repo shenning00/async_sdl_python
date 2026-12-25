@@ -43,7 +43,7 @@ The PySDL framework consists of these primary classes:
 pysdl.run(process_type, config_data=None, *, on_error=None) -> None
 ```
 
-Create a system with one root process, and run it until a process calls `self._system.stop()`.
+Create a system with one root process, and run it until a process calls `self.system.stop()`.
 
 **Parameters:**
 - `process_type`: Class of the root process
@@ -87,7 +87,7 @@ def __init__(self, *, on_error=None)
 Creates a new SDL system instance with empty registries.
 
 **Parameters:**
-- `on_error`: Optional function or coroutine function, called as `on_error(process, signal, exception)` when a signal handler raises. The error and its traceback are logged first. The system keeps running unless the hook stops it
+- `on_error`: Optional function or coroutine function, called as `on_error(process, signal, exception)` when a signal handler raises. The error and its traceback are logged first. The system keeps running unless the hook stops it. If a handler awaits something that was cancelled, `exception` is an `SdlError` whose `__cause__` is the `CancelledError` (Python 3.11 and later; before that, `run()` ends)
 
 **Stop on the first error:**
 ```python
@@ -133,7 +133,7 @@ Unregister a process and clean up its resources.
 - `process`: Process instance to unregister
 
 **Returns:**
-- `True` (always)
+- `True`, or `False` if another process with the same PID has taken its place
 
 **Raises:**
 - `ValidationError`: If process is None or has invalid PID
@@ -141,6 +141,7 @@ Unregister a process and clean up its resources.
 **Side Effects:**
 - Removes process from `proc_map`
 - Removes all timers for the process from `timer_map`
+- Removes its names from `system.registry`
 
 **Example:**
 ```python
@@ -252,7 +253,8 @@ asyncio.run(main())
 Signal the system to stop.
 
 **Side Effects:**
-- Sets internal `_stop` flag
+- Sets internal `_stop` flag. If called before the first `run()`, `run()` returns almost at once
+- Has no effect if the system has already stopped
 - `run()` returns on its next iteration; the asyncio event loop is not stopped
 
 **Example:**
@@ -261,7 +263,7 @@ Signal the system to stop.
 system.stop()
 
 # Or from within a process:
-self._system.stop()
+self.system.stop()
 ```
 
 ---
@@ -279,7 +281,7 @@ def __init__(self, parent_pid: Optional[str], config_data: Optional[Any] = None,
 **Parameters:**
 - `parent_pid`: PID of parent process (or None for root processes)
 - `config_data`: Optional configuration data
-- `system`: SDL system instance (required, by keyword)
+- `system`: SDL system instance (required, by keyword). Available afterwards as the read-only property `self.system`
 
 **Note:** Use `await Process.create()` instead of calling `__init__` directly.
 
@@ -398,7 +400,7 @@ async def handler(self, signal):
 
 #### `async spawn(process_type: Type[SdlProcess], config_data: Optional[Any] = None) -> SdlProcess`
 
-Create a child of this process in the same system. Short for `process_type.create(self.pid(), config_data, system=self._system)`.
+Create a child of this process in the same system. Short for `process_type.create(self.pid(), config_data, system=self.system)`.
 
 **Raises:**
 - `ValidationError`: If `process_type` is not a process class
@@ -479,12 +481,13 @@ class MyProcess(SdlProcess):
 
 Stop a running timer.
 
+If it has expired but has not been handled, the expiry is cancelled, whether it is queued or saved with `save_signal()`.
+
 **Parameters:**
 - `timer`: Timer instance to stop
 
 **Side Effects:**
 - Removes timer from system timer map
-- Cancels the timer signal if the timer has expired but has not been handled yet
 
 **Raises:**
 - `ValidationError`: If timer is not an SdlTimer instance
@@ -521,7 +524,8 @@ Immediately stop and unregister the process.
 
 **Side Effects:**
 - Unregisters process from system
-- Stops all timers
+- Stops all timers. Starting another has no effect except a warning
+- Removes its names from the registry
 - Logs stop event
 
 **Example:**
@@ -1473,14 +1477,14 @@ unique_id = SdlIdGenerator.next()
 
 ### SdlRegistry
 
-Looks up values, usually PIDs, by name. Each system has its own registry: `system.registry`, or `self._system.registry` inside a process.
+Looks up values, usually PIDs, by name. Each system has its own registry: `system.registry`, or `self.system.registry` inside a process.
 
 ```python
 # Register a service
-self._system.registry.add("database", self.pid())
+self.system.registry.add("database", self.pid())
 
 # Look it up from another process
-db_pid = self._system.registry.get("database")
+db_pid = self.system.registry.get("database")
 if db_pid is not None:
     await self.output(query, db_pid)
 ```
@@ -1495,7 +1499,9 @@ Look up a name. Returns `None` if it is not registered.
 
 #### `remove(key: str) -> bool`
 
-Remove a name. Returns `True` if it was registered. Names are not removed automatically when a process stops.
+Remove a name. Returns `True` if it was registered.
+
+When a process stops, every name for its PID is removed. A service that is created again must add its name again, usually in its start handler.
 
 ---
 

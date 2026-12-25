@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import sys
 from collections import deque
 from collections.abc import Callable
 from heapq import heapify, heappop, heappush
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from .exceptions import (
     QueueError,
+    SdlError,
     SignalDeliveryError,
     TimerError,
     ValidationError,
@@ -34,8 +36,12 @@ if TYPE_CHECKING:
 # Called with the process, the signal, and the exception its handler raised
 ErrorHook = Callable[["SdlProcess", "SdlSignal", Exception], object]
 
-# Active or queued timers by process ID, then by timer class ID and appcorr
+# Active timers by process ID, then by timer class ID and appcorr
 _TimerMap = dict[str, dict[tuple[int, int], SdlTimer]]
+
+# Expired timers in the same form. There can be several for one key, if a handler
+# restarts a timer and then saves the expiry it is handling
+_ExpiryMap = dict[str, dict[tuple[int, int], list[SdlTimer]]]
 
 # When a timer is due, a number that increases with each start, the _active_as of
 # that start, and the timer. The number is unique, so timers are never compared
@@ -86,7 +92,7 @@ class SdlSystem:
         registry: Names for looking up this system's processes.
         on_error: Called when a signal handler raises an exception.
         _timers: Active timers.
-        _queued_timers: Expired timers not yet handled.
+        _queued_timers: Expired timers that are queued or saved.
         _heaps: Timers ordered by when they are due, one heap for the monotonic
             clock (False) and one for the wall clock (True). Stopped timers stay
             until they are due or the heap is compacted.
@@ -94,6 +100,7 @@ class SdlSystem:
         _starts: Number of timers started so far.
         _queue: Asyncio queue for signal delivery (created lazily).
         _stop: Flag to stop the event loop.
+        _finished: True if run() has stopped, and has not been called again.
         _wakeup: Set to end the sleep of an idle system. None if not running.
         _loop: The asyncio event loop that run() is using. None if not running.
     """
@@ -111,12 +118,13 @@ class SdlSystem:
         self.on_error = on_error
         self.proc_map: dict[str, SdlProcess] = {}
         self._timers: _TimerMap = {}
-        self._queued_timers: _TimerMap = {}
+        self._queued_timers: _ExpiryMap = {}
         self._heaps: dict[bool, list[_TimerEntry]] = {False: [], True: []}
         self._compact_at = {False: _MIN_COMPACT, True: _MIN_COMPACT}
         self._starts = 0
         self._queue: _SignalQueue | None = None
         self._stop: bool = False
+        self._finished: bool = False
         self._wakeup: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -163,6 +171,7 @@ class SdlSystem:
 
         if pid not in self.proc_map:
             self.proc_map[pid] = process
+            process._terminated = False
             SdlLogger.event("Registered", process, pid, pid)
             return True
 
@@ -172,7 +181,8 @@ class SdlSystem:
     def unregister(self, process: SdlProcess | None) -> bool:
         """Unregister a process from this system instance.
 
-        Removes the process from proc_map and stops all its timers. Signals that
+        Removes the process from proc_map, stops all its timers, and removes its
+        names from the registry. Signals that
         are still queued for it are dropped when their turn comes, without an error
         signal to the sender.
 
@@ -204,14 +214,18 @@ class SdlSystem:
         else:
             SdlLogger.warning(f"Process {pid} was not in proc_map during unregister")
 
+        process._terminated = True
+        self.registry._remove_process(process)
+
         # remove active timers
         timers = self._timers.pop(pid, None)
         if timers:
             SdlLogger.event("TimersCleared", process, pid, f"{len(timers)} timers")
 
         # cancel expiries that are queued but not handled yet
-        for timer in self._queued_timers.pop(pid, {}).values():
-            timer._cancelled = True
+        for expiries in self._queued_timers.pop(pid, {}).values():
+            for timer in expiries:
+                timer._cancelled = True
 
         return True
 
@@ -383,8 +397,8 @@ class SdlSystem:
 
         Removes only the specific timer. If this was the last timer for the process,
         the process no longer appears in timer_map.
-        If the timer has expired but has not been handled yet, the queued expiry is
-        cancelled.
+        If the timer has expired but has not been handled yet, the expiry is
+        cancelled, whether it is queued or saved.
 
         Args:
             timer: The timer to stop
@@ -404,36 +418,57 @@ class SdlSystem:
             return False
 
         key = (timer.id(), timer.appcorr())
-        queued = self._remove_timer(self._queued_timers, pid, key)
-        if queued is not None:
-            queued._cancelled = True
+        expiries = self._queued_timers.get(pid, {}).pop(key, [])
+        if pid in self._queued_timers and not self._queued_timers[pid]:
+            del self._queued_timers[pid]
+        for expiry in expiries:
+            expiry._cancelled = True
+
+        return self._remove_active(timer) or bool(expiries)
+
+    def _remove_active(self, timer: SdlTimer) -> bool:
+        """Remove a timer that is running, leaving any earlier expiry alone.
+
+        Returns:
+            True if there was a matching timer
+        """
+        pid, key = timer.src() or "", (timer.id(), timer.appcorr())
 
         # Prefer this very timer, whose appcorr may have changed since it started
         if timer._active_as is not None:
             old_pid, old_key = timer._active_as
             if self._timers.get(old_pid, {}).get(old_key) is timer:
                 pid, key = old_pid, old_key
-        active = self._remove_timer(self._timers, pid, key)
 
-        return active is not None or queued is not None
-
-    @staticmethod
-    def _remove_timer(
-        timers: _TimerMap, pid: str, key: tuple[int, int]
-    ) -> SdlTimer | None:
-        """Remove a timer from a map, dropping empty entries.
-
-        Returns:
-            The removed timer, or None if there was no matching timer
-        """
-        process_timers = timers.get(pid)
+        process_timers = self._timers.get(pid)
         if process_timers is None:
-            return None
+            return False
 
         removed = process_timers.pop(key, None)
         if not process_timers:
-            del timers[pid]
-        return removed
+            del self._timers[pid]
+        return removed is not None
+
+    def _track_expiry(self, process: SdlProcess, expiry: SdlTimer) -> None:
+        """Remember an expired timer, so that stopping the timer cancels it."""
+        if process._terminated:
+            return
+        key = (expiry.id(), expiry.appcorr())
+        by_key = self._queued_timers.setdefault(process.pid(), {})
+        by_key.setdefault(key, []).append(expiry)
+
+    def _forget_expiry(self, expiry: SdlTimer) -> None:
+        """Undo _track_expiry(), because the expired timer is being handled."""
+        pid, key = expiry.src() or "", (expiry.id(), expiry.appcorr())
+        by_key = self._queued_timers.get(pid)
+        if by_key is None or key not in by_key:
+            return
+        # Compare by identity, because timers with the same key are equal
+        by_key[key] = [other for other in by_key[key] if other is not expiry]
+        if not by_key[key]:
+            del by_key[key]
+        if not by_key:
+            del self._queued_timers[pid]
 
     async def _get_next_signal(self) -> SdlSignal:
         """Get the next signal from the queue for this system instance.
@@ -463,9 +498,7 @@ class SdlSystem:
             if signal._cancelled:
                 return
             # Being handled now, so it can no longer be cancelled
-            pid, key = signal.src() or "", (signal.id(), signal.appcorr())
-            if self._queued_timers.get(pid, {}).get(key) is signal:
-                self._remove_timer(self._queued_timers, pid, key)
+            self._forget_expiry(signal)
 
         receiver, signal._receiver = signal._receiver, None
         process = self.lookup_proc_map(signal.dst())  # type: ignore
@@ -492,6 +525,28 @@ class SdlSystem:
             )
             # Continue processing - don't crash the system
             await self._call_error_hook(process, signal, e)
+        except asyncio.CancelledError as e:
+            if self._is_run_cancelled():
+                raise
+            # Not an Exception, but no reason to stop every other process
+            error = SdlError("Signal handler awaited something that was cancelled")
+            error.__cause__ = e
+            SdlLogger.error(
+                f"Error in signal handler for {signal} in {process}: {error}", error
+            )
+            await self._call_error_hook(process, signal, error)
+
+    @staticmethod
+    def _is_run_cancelled() -> bool:
+        """Check if a CancelledError is meant for the task that is in run().
+
+        Before Python 3.11 there is no way to tell, so assume that it is.
+        """
+        if sys.version_info >= (3, 11):
+            task = asyncio.current_task()
+            return task is None or task.cancelling() > 0
+        else:  # noqa: RET505 - mypy needs the else to skip this branch
+            return True
 
     async def _call_error_hook(
         self, process: SdlProcess, signal: SdlSignal, error: Exception
@@ -504,6 +559,10 @@ class SdlSystem:
                 await result
         except Exception as e:
             SdlLogger.error(f"Error in on_error hook: {e}", e)
+        except asyncio.CancelledError as e:
+            if self._is_run_cancelled():
+                raise
+            SdlLogger.error("on_error hook awaited something that was cancelled", e)
 
     async def run(self) -> bool:
         """Main event loop for this SDL system instance.
@@ -520,8 +579,10 @@ class SdlSystem:
         """
         self._loop = loop = asyncio.get_running_loop()
         self._wakeup = wakeup = asyncio.Event()
+        self._finished = False
         try:
-            return await self._run_until_stopped(loop, wakeup)
+            self._finished = await self._run_until_stopped(loop, wakeup)
+            return self._finished
         finally:
             self._loop = self._wakeup = None
 
@@ -605,11 +666,16 @@ class SdlSystem:
     def stop(self) -> None:
         """Stop this SDL system instance.
 
+        If called before run(), run() returns almost at once. Has no effect if the
+        system has already stopped.
+
         Can be called from another thread, or from an operating system signal
         handler.
         """
-        self._stop = True
         loop = self._loop
+        if loop is None and self._finished:
+            return
+        self._stop = True
         if loop is not None:
             loop.call_soon_threadsafe(self._wake)
 
@@ -658,7 +724,7 @@ class SdlSystem:
 
         for pid, timer in expired:
             try:
-                if not self.stop_timer(timer):
+                if not self._remove_active(timer):
                     SdlLogger.warning(f"Timer {timer} was already stopped")
             except Exception as e:
                 SdlLogger.warning(f"Error removing expired timer {timer}: {e}")
@@ -667,8 +733,8 @@ class SdlSystem:
                 # Queue a copy, so that cancelling this expiry does not affect
                 # the caller's timer if it is started again
                 fired = copy.copy(timer)
+                fired._cancelled = False
                 if await self.output(fired):
-                    key = (fired.id(), fired.appcorr())
-                    self._queued_timers.setdefault(pid, {})[key] = fired
+                    self._track_expiry(self.proc_map[pid], fired)
             except Exception as e:
                 SdlLogger.warning(f"Failed to deliver expired timer {timer}: {e}")

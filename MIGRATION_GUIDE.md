@@ -49,10 +49,16 @@ Each system has its own registry. `SdlRegistry()` now creates a separate, empty 
 SdlRegistry().add("database", self.pid())
 
 # After
-self._system.registry.add("database", self.pid())
+self.system.registry.add("database", self.pid())
 ```
 
 `get()` returns `None` for an unknown name instead of raising `KeyError`.
+
+Names for a process are removed when it stops. A singleton that is created again must add its name again.
+
+### `self.system`
+
+This is now a read-only property of every process. If your class sets `self.system` itself, remove that line. If it uses the name for something else, rename it.
 
 ### Timers
 
@@ -86,6 +92,7 @@ Delays are now in **seconds**, and must be passed by keyword.
 - **`output()` sends a copy.** The original signal's `src()` and `dst()` are left unchanged.
 - **Handlers no longer match subclasses of their signal.** Register each signal class, or use `SdlStarSignal`.
 - **`stop()` stops a process that has no `SdlStoppingSignal` handler.** Before, it had no effect. A catch-all `SdlStarSignal` handler does not count, so if yours cleans up when the process stops, handle `SdlStoppingSignal` by name.
+- **Stopping or restarting a timer cancels an expiry saved with `save_signal()`.** A handler that restarts a repeating timer and saves each expiry keeps only the last one.
 - **Saved signals are handled before waiting ones.** Before, they went to the back of the queue.
 - **States with the same name are equal.**
 - **Signals and timers take `data`, not `_data`,** as a keyword argument.

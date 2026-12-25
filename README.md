@@ -97,7 +97,7 @@ class Game(SdlProcess):
     async def receive(self, signal):
         print(f"{self.pid()} received ping {signal.data}")
         if signal.data >= 5:
-            self._system.stop()
+            self.system.stop()
         else:
             await self.output(Ping.create(signal.data + 1), self.player)
 

@@ -22,6 +22,8 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - `SdlProcess.terminate()`
 - `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
 - `SdlProcess.output()` accepts a process as well as a PID
+- `SdlProcess.system`, the system a process belongs to
+- Type checkers use PySDL's type hints (`py.typed`)
 - `star`, `wait`, `on`, and `LogCategory` can be imported from `pysdl`
 
 ### Fixed
@@ -31,7 +33,12 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - Signal, timer, and process subclasses no longer share their parent's ID
 - Saved signals are replayed once, with their original sender
 - Timers with an absolute time wait until that time instead of firing immediately
-- Stopping or restarting a timer cancels an expiry that is queued but not handled
+- Stopping or restarting a timer cancels an expiry that is queued or saved but not
+  handled
+- A terminated process can no longer start timers
+- A handler that awaits a cancelled task no longer ends `run()` (Python 3.11 and later)
+- Calling `SdlSystem.stop()` again after the system has stopped no longer ends the next
+  `run()`
 - Singleton processes are now per system and can be recreated after being stopped
 - Signals without a source are no longer dropped when debug logging is enabled
 - Timers with different `appcorr` values are ordered correctly
@@ -68,6 +75,8 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - Exceptions in signal handlers are logged as errors, with a traceback
 - Processes without a handler for `SdlStartSignal` no longer cause a warning
 - `system` is a required keyword argument when creating a process
+- Names are removed from the registry when their process stops
+- Building PySDL needs setuptools 77 or later
 - `SdlRegistry` is no longer a singleton, and `get()` returns `None` for unknown names
 - `SdlSystem.run()` no longer stops the asyncio event loop. Programs that use
   `loop.run_forever()` must switch to `asyncio.run(main())`, or they will not exit
