@@ -132,6 +132,7 @@ Signals are typed messages that:
 State machines define process behavior:
 - Each process has exactly one current state
 - States define which signals trigger which handlers
+- Handlers can have conditions
 - Handlers can send signals and transition to new states
 - State transitions are logged automatically
 
@@ -165,6 +166,7 @@ async_sdl_python/
 │   ├── signal.py           # Signal base class
 │   ├── state.py            # State representation
 │   ├── state_machine.py    # FSM implementation
+│   ├── diagram.py          # State diagrams of process classes
 │   ├── timer.py            # Timer implementation
 │   ├── work.py             # Background work
 │   ├── logger.py           # Event logging
@@ -256,7 +258,7 @@ Future enhancements under consideration:
 
 - [x] Instance-based system design (multiple independent systems) - **Completed in v1.0.0**
 - [ ] Enhanced debugging and introspection tools
-- [ ] State machine visualization
+- [x] State machine visualization, with `pysdl.state_diagram()`
 - [ ] Performance benchmarking suite
 - [ ] Additional example applications
 - [ ] Integration with popular async frameworks

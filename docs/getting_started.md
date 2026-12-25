@@ -464,6 +464,8 @@ def _init_state_machine(self):
     self._done()
 ```
 
+A handler can also have a condition: `@on(state, Signal, when=...)`. The signal waits until the condition holds, unless another handler applies. See the [API reference](api_reference.md#conditions).
+
 ### Common Use Cases
 
 **Global Error Handlers**:

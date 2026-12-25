@@ -54,6 +54,9 @@ class SdlSignal:
     # True if the signal should be dropped instead of handled
     _cancelled: bool = False
 
+    # True while a process keeps the signal until a condition holds
+    _waiting: bool = False
+
     @classmethod
     def id(cls) -> int:
         """Get the unique ID for this signal class.

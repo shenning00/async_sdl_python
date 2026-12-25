@@ -62,6 +62,62 @@ pysdl.run(MyProcess, {"port": 8080})
 
 ---
 
+## `state_diagram()`
+
+```python
+pysdl.state_diagram(process_type: Type[SdlProcess]) -> str
+```
+
+Describe the states of a process class as a [Mermaid](https://mermaid.js.org) diagram. GitHub draws it as a picture when it is in a Markdown code block marked `mermaid`. No process is created.
+
+```python
+class Gate(SdlProcess):
+    locked = SdlState()
+    unlocked = SdlState()
+
+    @on(start, SdlStartSignal, to=locked)
+    async def begin(self, _):
+        await self.next_state(self.locked)
+
+    @on(locked, Coin, to=unlocked)
+    async def coin(self, _):
+        await self.next_state(self.unlocked)
+
+    @on(locked, Push)
+    async def rattle(self, _):
+        print("Insert a coin")
+
+    @on(unlocked, Push, to=locked)
+    async def push(self, _):
+        await self.next_state(self.locked)
+
+print(pysdl.state_diagram(Gate))
+```
+
+```mermaid
+---
+title: Gate
+---
+stateDiagram-v2
+    state "start" as s_start
+    state "locked" as s_locked
+    state "unlocked" as s_unlocked
+    [*] --> s_start
+    s_start --> s_locked : SdlStartSignal
+    s_locked --> s_unlocked : Coin
+    s_locked : Push
+    s_unlocked --> s_locked : Push
+```
+
+- Arrows come from `to=`. A handler without it is listed inside its state, because there is no telling which state it leads to
+- Handlers for the star state start from a box called "any state"
+- Conditions are shown in brackets. A named function is shown by its name, and a lambda as `[condition]`
+- Handlers added in `_init_state_machine()` are not shown. If the class has that method, a comment in the text says so
+
+Raises a `ValidationError` if `process_type` is not a process class, or has no handlers declared with `@on`.
+
+---
+
 ## SdlSystem
 
 The central system class managing the event loop, process registry, and signal routing.
@@ -607,17 +663,18 @@ async def stopping_handler(self, signal):
 
 ### Declaring Handlers
 
-#### `@on(state, signal)`
+#### `@on(state, signal, *, when=None, to=())`
 
 Mark an async method as the handler for a signal in a state.
 
 - Stack it to handle several states or signals with one method
+- `when` sets a [condition](#conditions), and `to` declares [target states](#target-states)
 - A subclass that overrides the method keeps its transitions
 - `_init_state_machine()` is not needed when every handler uses `@on`
 - Transitions are collected when the first process of a class is created. `@on` methods added to the class later are ignored
 
 **Raises:**
-- `ValidationError`: If `state` is not an `SdlState` or `signal` is not an `SdlSignal` subclass
+- `ValidationError`: If `state` is not an `SdlState` or `signal` is not an `SdlSignal` subclass, or if `when` is not a function or is `async`
 
 **Example:**
 ```python
@@ -634,6 +691,47 @@ class Player(SdlProcess):
     async def reply(self, signal):
         await self.output(PongSignal.create(), signal.src())
 ```
+
+---
+
+#### Conditions
+
+`@on(state, signal, when=condition)` uses the handler only if the condition holds. The condition is a function that gets the process and the signal:
+
+```python
+class Button(SdlProcess):
+    idle = SdlState()
+    pressed = SdlState()
+    enabled = True
+
+    @on(idle, Press, when=lambda self, signal: self.enabled, to=pressed)
+    async def press(self, signal):
+        await self.next_state(self.pressed)
+```
+
+- It is checked when the signal's turn comes, not when it is sent
+- Handlers for the same state and signal are tried in the order they are defined. The one without a condition comes last, whatever its place, and serves as the "otherwise"
+- If none applies, the signal goes on to a handler for the star state or star signal, in the usual order of priority
+- **If no star handler takes it either, the signal waits**, as with enabling conditions in the SDL standard. The conditions are checked again each time the process has handled another signal, and when its state changes. Signals that can then be handled go before those still in the queue, in the order they arrived
+- Other changes are not noticed by themselves, such as another process setting an attribute, or time passing. Send the process a signal to have it check
+- If the state changes to one with no handler for the signal, it is dropped with a warning, like any other
+- Handlers of a subclass are tried before those it inherits. One without a condition replaces all of the inherited ones for that state and signal
+- A condition should not change anything, and cannot be `async`. If it raises, that is reported like an error in the handler
+- `_event(state, signal, handler, when=condition)` does the same. There the condition only gets the signal
+
+In the example, a press while the button is disabled takes effect as soon as it is enabled. To drop the signal instead, add a handler without a condition that does nothing:
+
+```python
+    @on(idle, Press)
+    async def ignore(self, signal):
+        pass                                   # not enabled
+```
+
+If the only handler for `SdlStoppingSignal` has a condition, the process does not stop until it holds.
+
+#### Target States
+
+`@on(state, signal, to=target)` declares the state the handler changes to, or several: `to=(won, lost)`. It is only used for [`state_diagram()`](#state_diagram). The handler still has to call `next_state()`, and nothing checks that the two agree.
 
 ---
 
@@ -661,6 +759,7 @@ Register a state transition handler.
 - `state`: State in which this handler is active
 - `signal`: Signal type that triggers the handler
 - `handler`: Async function to call
+- `when`: Condition that gets the signal (optional, by keyword). See [Conditions](#conditions)
 
 **Returns:**
 - Self (for method chaining)
@@ -1089,12 +1188,13 @@ Set the current event (signal type) for registration.
 
 ---
 
-#### `handler(handle: Callable) -> SdlStateMachine`
+#### `handler(handle: Callable, *, when: Optional[Callable] = None) -> SdlStateMachine`
 
 Register handler for current state/event.
 
 **Parameters:**
 - `handle`: Async handler function
+- `when`: Condition that gets the signal. A handler with a condition is added to the others, and tried first
 
 **Returns:**
 - Self (for method chaining)
@@ -1113,7 +1213,7 @@ Finalize FSM definition.
 
 ---
 
-#### `find(_state: SdlState, _event: int) -> Optional[Callable]`
+#### `find(state: SdlState, event: int, signal: Optional[SdlSignal] = None) -> Optional[Callable]`
 
 Find a handler for a state/event combination using priority-based wildcard matching.
 
@@ -1124,8 +1224,9 @@ Find a handler for a state/event combination using priority-based wildcard match
 4. **Double star**: `star` + `SdlStarSignal` (catch-all)
 
 **Parameters:**
-- `_state`: The current state to match
-- `_event`: The signal ID to match
+- `state`: The current state to match
+- `event`: The signal ID to match
+- `signal`: The signal to check conditions with
 
 **Returns:**
 - Handler function if found, `None` otherwise
