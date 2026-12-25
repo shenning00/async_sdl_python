@@ -65,7 +65,9 @@ def reset_logger() -> Generator[None, None, None]:
     SdlLogger._min_level = logging.DEBUG
     SdlLogger._logger.setLevel(logging.DEBUG)
 
-    # Restore environment variables
+    # Restore environment variables, removing any that the test set
+    for var in env_vars_to_clear:
+        os.environ.pop(var, None)
     for var, value in old_env.items():
         os.environ[var] = value
 

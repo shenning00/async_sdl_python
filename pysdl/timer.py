@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any, TypeVar
 
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.signal import SdlSignal
 
 T = TypeVar("T", bound="SdlTimer")
@@ -25,6 +24,7 @@ class SdlTimer(SdlSignal):
         _appcorr: Application correlator for distinguishing timer instances.
         _duration: Timer duration in milliseconds.
         _expiry: Expiry timestamp in milliseconds.
+        _cancelled: True if stopped after expiring but before being handled.
         data: Optional data payload carried by the timer signal.
     """
 
@@ -32,25 +32,21 @@ class SdlTimer(SdlSignal):
     _appcorr: int
     _duration: int
     _expiry: int
+    _cancelled: bool
 
     @classmethod
-    def id(cls) -> int:
-        if cls._id is None:
-            cls._id = SdlIdGenerator.next()
-        return cls._id
-
-    @classmethod
-    def create(cls: type[T], _data: Any | None = None) -> T:
-        signal = cls(_data)
+    def create(cls: type[T], data: Any | None = None) -> T:
+        signal = cls(data)
         signal._id = signal.id()
         return signal
 
-    def __init__(self, _data: Any | None = None) -> None:
+    def __init__(self, data: Any | None = None) -> None:
         super().__init__()
         self._appcorr = 0
         self._duration = 0
         self._expiry = 0
-        self.data = _data
+        self._cancelled = False
+        self.data = data
 
     def __str__(self) -> str:
         base = super().__str__()
@@ -127,6 +123,18 @@ class SdlTimer(SdlSignal):
         """
         self._expiry = msec
 
+    def cancel(self) -> None:
+        """Mark an already queued expiry so that it is not delivered."""
+        self._cancelled = True
+
+    def cancelled(self) -> bool:
+        """Check if this queued expiry was cancelled.
+
+        Returns:
+            True if the expiry must not be delivered, False otherwise.
+        """
+        return self._cancelled
+
     def _compare(self, rhs: SdlTimer) -> int:
         """Compare this timer with another for sorting.
 
@@ -146,5 +154,5 @@ class SdlTimer(SdlSignal):
         if self.appcorr() < rhs.appcorr():
             return -1
         if self.appcorr() > rhs.appcorr():
-            return -1
+            return 1
         return 0

@@ -12,7 +12,6 @@ from typing import Any, Optional
 
 import pytest
 
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.process import SdlProcess
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, start
@@ -23,14 +22,6 @@ from pysdl.timer import SdlTimer
 
 class TestIntegration:
     """Integration test cases."""
-
-    @pytest.fixture(autouse=True)
-    def reset_system(self) -> None:
-        """Reset system state before each test."""
-        SdlIdGenerator._id = 0
-        # Reset Signal and Timer class IDs to prevent cross-test contamination
-        SdlSignal._id = None
-        SdlTimer._id = None
 
     @pytest.fixture
     def sdl_system(self) -> SdlSystem:
@@ -112,7 +103,7 @@ class TestIntegration:
             self.stop_process()
 
     @pytest.mark.asyncio
-    async def test_ping_pong_scenario(self, sdl_system) -> None:
+    async def test_ping_pong_scenario(self, sdl_system, run_until) -> None:
         """Test full ping-pong communication scenario."""
         # Create two processes
         # Note: peer_pid is passed as config_data parameter to create()
@@ -123,27 +114,16 @@ class TestIntegration:
             None, config_data=p1.pid(), system=sdl_system
         )
 
-        # Process signals manually (simplified event loop)
-        for _ in range(20):  # Process up to 20 signals
-            if sdl_system._get_queue().empty():
-                break
+        # Both processes stop themselves after the third ping
+        await run_until(sdl_system, lambda: not sdl_system.proc_map)
 
-            try:
-                signal = await sdl_system.get_next_signal()
-                process = sdl_system.lookup_proc_map(signal.dst())  # type: ignore
-                if process is not None:
-                    handler = process.lookup_transition(signal)
-                    if handler is not None:
-                        await handler(signal)
-            except Exception:
-                break
-
-        # Verify ping-pong occurred
-        assert p1.ping_count >= 1
-        assert p2.pong_count >= 1
+        assert (p1.ping_count, p1.pong_count) == (3, 0)
+        assert (p2.ping_count, p2.pong_count) == (0, 2)
 
     @pytest.mark.asyncio
-    async def test_process_creation_and_destruction(self, sdl_system) -> None:
+    async def test_process_creation_and_destruction(
+        self, sdl_system, run_until
+    ) -> None:
         """Test process lifecycle from creation to destruction."""
 
         class TestProcess(SdlProcess):
@@ -169,23 +149,12 @@ class TestIntegration:
         assert pid in sdl_system.proc_map
         assert process.current_state() == start
 
-        # Process start signal
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        assert handler is not None
-        await handler(signal)
+        await run_until(sdl_system, lambda: pid not in sdl_system.proc_map)
 
-        # Process stopping signal
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        assert handler is not None
-        await handler(signal)
-
-        # Process should be removed
-        assert pid not in sdl_system.proc_map
+        assert process.current_state() == process.state_stopping
 
     @pytest.mark.asyncio
-    async def test_timer_based_state_transition(self, sdl_system) -> None:
+    async def test_timer_based_state_transition(self, sdl_system, run_until) -> None:
         """Test state machine with timer-based transitions."""
 
         class TimerProcess(SdlProcess):
@@ -209,7 +178,7 @@ class TestIntegration:
                 self._event(self.state_waiting, self.TimeoutTimer, self.handle_timeout)
 
             async def handle_start(self, _: SdlSignal) -> None:
-                self.start_timer(self.TimeoutTimer.create(), 100)  # 100ms
+                self.start_timer(self.TimeoutTimer.create(), 20)
                 await self.next_state(self.state_waiting)
 
             async def handle_timeout(self, _: SdlSignal) -> None:
@@ -218,52 +187,31 @@ class TestIntegration:
 
         process = await TimerProcess.create(None, system=sdl_system)
 
-        # Process start signal
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
-
-        assert process.current_state() == process.state_waiting
+        await run_until(
+            sdl_system, lambda: process.current_state() == process.state_waiting
+        )
+        assert process.timed_out is False
         assert process.pid() in sdl_system.timer_map
 
-        # Simulate timer expiry
-        from time import time
+        await run_until(sdl_system, lambda: process.timed_out)
 
-        current_time = int(round(time() * 1000))
-        await sdl_system.expire(current_time + 200)
-
-        # Timer should have expired and sent signal
-        assert not sdl_system._get_queue().empty()
-
-        # Process timeout signal
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
-
-        assert process.timed_out is True
         assert process.current_state() == process.state_timeout
+        assert process.pid() not in sdl_system.timer_map
 
     @pytest.mark.asyncio
-    async def test_parent_child_process_hierarchy(self, sdl_system) -> None:
+    async def test_parent_child_process_hierarchy(self, sdl_system, run_until) -> None:
         """Test parent-child process relationships."""
+
+        started: list[SdlProcess] = []
 
         class ChildProcess(SdlProcess):
             def _init_state_machine(self) -> None:
                 self._event(start, SdlStartSignal, self.handle_start)
 
             async def handle_start(self, _: SdlSignal) -> None:
-                pass
+                started.append(self)
 
         class ParentProcess(SdlProcess):
-            def __init__(
-                self,
-                parent_pid: Optional[str],
-                config_data: Optional[Any] = None,
-                system: Optional[SdlSystem] = None,
-            ) -> None:
-                super().__init__(parent_pid, config_data, system=system)
-                self.children_created = 0
-
             def _init_state_machine(self) -> None:
                 self._event(start, SdlStartSignal, self.handle_start)
 
@@ -271,26 +219,16 @@ class TestIntegration:
                 # Create child processes
                 await ChildProcess.create(self.pid(), system=self._system)
                 await ChildProcess.create(self.pid(), system=self._system)
-                self.children_created = 2
 
         parent = await ParentProcess.create(None, system=sdl_system)
 
-        # Process start signals
-        for _ in range(3):  # Parent + 2 children
-            if not sdl_system._get_queue().empty():
-                signal = await sdl_system.get_next_signal()
-                process = sdl_system.lookup_proc_map(signal.dst())  # type: ignore
-                if process is not None:
-                    handler = process.lookup_transition(signal)
-                    if handler is not None:
-                        await handler(signal)
+        await run_until(sdl_system, lambda: len(started) == 2)
 
-        # Should have 3 processes: 1 parent + 2 children
         assert len(sdl_system.proc_map) == 3
-        assert parent.children_created == 2
+        assert [child.get_parent() for child in started] == [parent.pid()] * 2
 
     @pytest.mark.asyncio
-    async def test_multiple_timers_per_process(self, sdl_system) -> None:
+    async def test_multiple_timers_per_process(self, sdl_system, run_until) -> None:
         """Test process with multiple concurrent timers."""
 
         class MultiTimerProcess(SdlProcess):
@@ -310,9 +248,7 @@ class TestIntegration:
                 system: Optional[SdlSystem] = None,
             ) -> None:
                 super().__init__(parent_pid, config_data, system=system)
-                self.timer1_fired = False
-                self.timer2_fired = False
-                self.timer3_fired = False
+                self.fired: list[int] = []
 
             def _init_state_machine(self) -> None:
                 state_running = SdlState("running")
@@ -323,50 +259,35 @@ class TestIntegration:
                 self.state_running = state_running
 
             async def handle_start(self, _: SdlSignal) -> None:
-                self.start_timer(self.Timer1.create(), 100)
-                self.start_timer(self.Timer2.create(), 200)
-                self.start_timer(self.Timer3.create(), 300)
+                self.start_timer(self.Timer1.create(), 30)
+                self.start_timer(self.Timer2.create(), 60)
+                self.start_timer(self.Timer3.create(), 1)
                 await self.next_state(self.state_running)
 
             async def handle_timer1(self, _: SdlSignal) -> None:
-                self.timer1_fired = True
+                self.fired.append(1)
 
             async def handle_timer2(self, _: SdlSignal) -> None:
-                self.timer2_fired = True
+                self.fired.append(2)
 
             async def handle_timer3(self, _: SdlSignal) -> None:
-                self.timer3_fired = True
+                self.fired.append(3)
 
         process = await MultiTimerProcess.create(None, system=sdl_system)
 
-        # Process start signal
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
+        await run_until(sdl_system, lambda: len(process.fired) == 3)
 
-        # Should have 3 timers
-        assert len(sdl_system.timer_map[process.pid()]) == 3
-
-        # Expire all timers
-        from time import time
-
-        current_time = int(round(time() * 1000))
-        await sdl_system.expire(current_time + 400)
-
-        # Process all timer signals
-        while not sdl_system._get_queue().empty():
-            signal = await sdl_system.get_next_signal()
-            handler = process.lookup_transition(signal)
-            if handler is not None:
-                await handler(signal)
-
-        assert process.timer1_fired is True
-        assert process.timer2_fired is True
-        assert process.timer3_fired is True
+        # Fired once each, in order of expiry rather than creation
+        assert process.fired == [3, 1, 2]
+        assert sdl_system.timer_map == {}
 
     @pytest.mark.asyncio
-    async def test_error_condition_nonexistent_destination(self, sdl_system) -> None:
+    async def test_error_condition_nonexistent_destination(
+        self, sdl_system, run_until
+    ) -> None:
         """Test sending signal to non-existent destination."""
+
+        results: list[bool] = []
 
         class SenderProcess(SdlProcess):
             def _init_state_machine(self) -> None:
@@ -374,18 +295,18 @@ class TestIntegration:
 
             async def handle_start(self, _: SdlSignal) -> None:
                 # Try to send to non-existent process
-                result = await self.output(SdlSignal.create(), "NonExistent(0.0)")
-                assert result is False  # Should fail
+                results.append(
+                    await self.output(SdlSignal.create(), "NonExistent(0.0)")
+                )
 
-        process = await SenderProcess.create(None, system=sdl_system)
+        await SenderProcess.create(None, system=sdl_system)
 
-        # Process start signal
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
+        await run_until(sdl_system, lambda: results)
+
+        assert results == [False]
 
     @pytest.mark.asyncio
-    async def test_complex_state_machine(self, sdl_system) -> None:
+    async def test_complex_state_machine(self, sdl_system, run_until) -> None:
         """Test complex state machine with multiple states and transitions."""
 
         class ComplexProcess(SdlProcess):
@@ -436,37 +357,19 @@ class TestIntegration:
 
         process = await ComplexProcess.create(None, system=sdl_system)
 
-        # Process start
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
-        assert process.current_state() == process.state_A
-
-        # Send EventA
-        await process.output(process.EventA.create(), process.pid())
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
-        assert process.current_state() == process.state_B
-
-        # Send EventB
-        await process.output(process.EventB.create(), process.pid())
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
-        assert process.current_state() == process.state_C
-
-        # Send EventC
-        await process.output(process.EventC.create(), process.pid())
-        signal = await sdl_system.get_next_signal()
-        handler = process.lookup_transition(signal)
-        await handler(signal)
-        assert process.current_state() == process.state_final
+        # EventC is not handled in state_A, so it must be ignored the first time
+        for event in ("EventC", "EventA", "EventB", "EventC"):
+            await process.output(getattr(process, event).create(), process.pid())
+        await run_until(
+            sdl_system, lambda: process.current_state() == process.state_final
+        )
 
         assert process.path == ["start", "A", "B", "C"]
 
     @pytest.mark.asyncio
-    async def test_signal_between_multiple_processes(self, sdl_system) -> None:
+    async def test_signal_between_multiple_processes(
+        self, sdl_system, run_until
+    ) -> None:
         """Test signal routing between multiple processes."""
 
         class EchoProcess(SdlProcess):
@@ -502,29 +405,37 @@ class TestIntegration:
                 if src is not None:
                     await self.output(self.EchoReply.create(self.echo_count), src)
 
-        # Create echo server and multiple clients
+        class ClientProcess(SdlProcess):
+            def __init__(
+                self,
+                parent_pid: Optional[str],
+                config_data: Optional[Any] = None,
+                system: Optional[SdlSystem] = None,
+            ) -> None:
+                super().__init__(parent_pid, config_data, system=system)
+                self.replies: list[int] = []
+
+            def _init_state_machine(self) -> None:
+                self._event(start, SdlStartSignal, self.handle_start)
+                self._event(start, EchoProcess.EchoReply, self.handle_reply)
+
+            async def handle_start(self, _: SdlSignal) -> None:
+                for _i in range(2):
+                    await self.output(
+                        EchoProcess.EchoRequest.create(), self._config_data
+                    )
+
+            async def handle_reply(self, signal: SdlSignal) -> None:
+                self.replies.append(signal.data)
+
         server = await EchoProcess.create(None, system=sdl_system)
+        clients = [
+            await ClientProcess.create(None, server.pid(), system=sdl_system)
+            for _ in range(3)
+        ]
 
-        # Process server start
-        signal = await sdl_system.get_next_signal()
-        handler = server.lookup_transition(signal)
-        await handler(signal)
+        await run_until(sdl_system, lambda: all(len(c.replies) == 2 for c in clients))
 
-        # Send echo requests
-        client_pid = "Client(0.0)"
-        for i in range(5):
-            req = EchoProcess.EchoRequest.create()
-            req.set_src(client_pid)
-            req.set_dst(server.pid())
-            await sdl_system.output(req)
-
-        # Process all echo requests
-        while not sdl_system._get_queue().empty():
-            signal = await sdl_system.get_next_signal()
-            process = sdl_system.lookup_proc_map(signal.dst())  # type: ignore
-            if process is not None:
-                handler = process.lookup_transition(signal)
-                if handler is not None:
-                    await handler(signal)
-
-        assert server.echo_count == 5
+        # Each client got its own two replies, and no reply went astray
+        assert server.echo_count == 6
+        assert sorted(n for c in clients for n in c.replies) == [1, 2, 3, 4, 5, 6]

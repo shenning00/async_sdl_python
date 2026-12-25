@@ -31,7 +31,7 @@ variables:
 ruff-format-job:
   extends: .lint_base
   script:
-    - pip install ruff>=0.8.0
+    - pip install "ruff>=0.8.0"
     - ruff format --check --diff pysdl/ examples/ tests/
   allow_failure: false
 
@@ -39,7 +39,7 @@ ruff-format-job:
 ruff-lint-job:
   extends: .lint_base
   script:
-    - pip install ruff>=0.8.0
+    - pip install "ruff>=0.8.0"
     - ruff check pysdl/ examples/ tests/
   allow_failure: false
 

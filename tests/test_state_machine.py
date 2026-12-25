@@ -8,7 +8,6 @@ from typing import Optional
 import pytest
 
 from pysdl.exceptions import ValidationError
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState
 from pysdl.state_machine import SdlStateMachine
@@ -17,11 +16,6 @@ from pysdl.state_machine import SdlStateMachine
 class TestSdlStateMachine:
     """Test cases for SdlStateMachine class."""
 
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-
     @pytest.fixture
     def fsm(self) -> SdlStateMachine:
         """Create a fresh state machine for each test."""
@@ -29,11 +23,6 @@ class TestSdlStateMachine:
 
     async def dummy_handler(self, signal: SdlSignal) -> None:
         """Dummy async handler for testing."""
-
-    def test_fsm_creation(self, fsm: SdlStateMachine) -> None:
-        """Test basic state machine creation."""
-        assert fsm is not None
-        assert isinstance(fsm, SdlStateMachine)
 
     def test_fsm_initial_state_none(self, fsm: SdlStateMachine) -> None:
         """Test that initial state is None."""

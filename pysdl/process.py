@@ -4,6 +4,8 @@ process.py
 
 from __future__ import annotations
 
+import copy
+import inspect
 from collections.abc import Callable, Coroutine
 from time import time
 from typing import Any, TypeVar
@@ -16,7 +18,7 @@ from pysdl.id_generator import SdlIdGenerator
 from pysdl.logger import SdlLogger
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, start
-from pysdl.state_machine import SdlStateMachine
+from pysdl.state_machine import TRANSITIONS_ATTR, SdlStateMachine
 from pysdl.system import SdlSystem
 from pysdl.system_signals import (
     SdlStartSignal,
@@ -33,7 +35,8 @@ class SdlProcess:
     Provides the foundation for all SDL processes including state machine
     management, signal handling, timer support, and lifecycle management.
 
-    Processes must implement _init_state_machine() to define their behavior.
+    Processes define their behavior by decorating methods with @on(state, signal),
+    by implementing _init_state_machine(), or both.
     Use the create() class method to properly instantiate and register processes.
 
     Class Attributes:
@@ -144,9 +147,12 @@ class SdlProcess:
 
     @classmethod
     def id(cls) -> int:
-        if cls._id is None:
-            cls._id = SdlIdGenerator.next()
-        return cls._id
+        # Look only at this class: an inherited ID belongs to the parent.
+        class_id: int | None = cls.__dict__.get("_id")
+        if class_id is None:
+            class_id = SdlIdGenerator.next()
+            cls._id = class_id
+        return class_id
 
     @classmethod
     def incr_instance(cls) -> int | None:
@@ -182,20 +188,25 @@ class SdlProcess:
         if state != self._state:
             SdlLogger.state(self, self._state, state)
             self._state = state
-            for signal in self._save_signals:
+            saved, self._save_signals = self._save_signals, []
+            for signal in saved:
                 try:
-                    await self.output(signal, signal.dst())  # type: ignore
+                    # Bypass self.output() to keep the original sender
+                    await self._system.output(signal)
                 except Exception as e:
                     SdlLogger.warning(
                         f"Failed to send saved signal {signal} in {self.pid()}: {e}"
                     )
 
-    async def output(self, signal: SdlSignal, dst: str) -> bool:
+    async def output(self, signal: SdlSignal, dst: str | SdlProcess) -> bool:
         """Send a signal to a destination process.
+
+        A shallow copy of the signal is sent, so the same signal object can be
+        sent to several destinations. The payload itself is not copied.
 
         Args:
             signal: The signal to send
-            dst: Destination process ID
+            dst: Destination process, or its process ID
 
         Returns:
             True if signal was delivered successfully
@@ -206,12 +217,16 @@ class SdlProcess:
         if not isinstance(signal, SdlSignal):
             raise ValidationError("signal", "signal must be an instance of SdlSignal")
 
+        if isinstance(dst, SdlProcess):
+            dst = dst.pid()
+
         if not dst or not isinstance(dst, str):
             raise ValidationError("dst", f"Invalid destination PID: {dst}")
 
-        signal.set_dst(dst)
-        signal.set_src(self.pid())
-        return await self._system.output(signal)
+        outgoing = copy.copy(signal)
+        outgoing.set_dst(dst)
+        outgoing.set_src(self.pid())
+        return await self._system.output(outgoing)
 
     def start_timer(self, timer: SdlTimer, msec: int) -> None:
         """Start a timer with relative time.
@@ -234,14 +249,14 @@ class SdlProcess:
         timer.set_src(self.pid())
         abs_msec = int(round(time() * 1000)) + msec
         timer.start(abs_msec)
-        self._system.startTimer(timer)
+        self._system.start_timer(timer)
 
     def start_timer_abs(self, timer: SdlTimer, sec: int) -> None:
         """Start a timer with absolute time.
 
         Args:
             timer: The timer to start
-            sec: Absolute time in seconds when timer should expire
+            sec: Absolute time in seconds since the epoch when timer should expire
 
         Raises:
             ValidationError: If timer is invalid
@@ -255,8 +270,8 @@ class SdlProcess:
 
         timer.set_dst(self.pid())
         timer.set_src(self.pid())
-        timer.start(sec)
-        self._system.startTimer(timer)
+        timer.start(int(round(sec * 1000)))
+        self._system.start_timer(timer)
 
     def stop_timer(self, timer: SdlTimer) -> None:
         """Stop a timer.
@@ -274,12 +289,18 @@ class SdlProcess:
         timer.set_src(self.pid())
 
         try:
-            if not self._system.stopTimer(timer):
+            if not self._system.stop_timer(timer):
                 SdlLogger.warning(f"Timer {timer} was not active")
         except Exception as e:
             SdlLogger.warning(f"Error stopping timer {timer}: {e}")
 
     async def stop(self) -> None:
+        """Ask the process to stop by sending it SdlStoppingSignal.
+
+        If the process has no handler for SdlStoppingSignal in any state, it is
+        stopped when the signal is processed. Otherwise the handler is
+        responsible for calling stop_process().
+        """
         await self.output(SdlStoppingSignal.create(), self.pid())
 
     def stop_process(self) -> None:
@@ -288,6 +309,7 @@ class SdlProcess:
 
     # methods for derived classes to invoke
     async def _register(self) -> None:
+        self._register_decorated_handlers()
         self._init_state_machine()
         self._system.register(self)
         SdlLogger.create(self, self._parent)
@@ -300,7 +322,23 @@ class SdlProcess:
         _signal: type[SdlSignal],
         _handler: Callable[..., Coroutine[Any, Any, None]],
     ) -> SdlProcess:
-        """add (state, id, handler) tuple to the state machine"""
+        """Add a (state, signal, handler) transition to the state machine.
+
+        Raises:
+            ValidationError: If the handler is not an async function
+        """
+        # Wrappers and lambdas may still return a coroutine, so allow those
+        target = inspect.unwrap(_handler) if callable(_handler) else _handler
+        if (
+            (inspect.isfunction(target) or inspect.ismethod(target))
+            and target.__name__ != "<lambda>"
+            and not inspect.iscoroutinefunction(target)
+        ):
+            raise ValidationError(
+                "handler",
+                f"Handler {target.__qualname__} must be defined with 'async def'",
+            )
+
         self._FSM.state(_state).event(_signal).handler(_handler)
         return self
 
@@ -308,10 +346,32 @@ class SdlProcess:
         """state machine definition is done"""
         self._FSM.done()
 
+    @classmethod
+    def _decorated_transitions(
+        cls,
+    ) -> list[tuple[SdlState, type[SdlSignal], str]]:
+        """Collect @on transitions, parent classes first so subclasses win."""
+        return [
+            (state, signal, name)
+            for klass in reversed(cls.__mro__)
+            for name, attr in vars(klass).items()
+            for state, signal in getattr(attr, TRANSITIONS_ATTR, ())
+        ]
+
+    def _register_decorated_handlers(self) -> None:
+        for state, signal, name in self._decorated_transitions():
+            self._event(state, signal, getattr(self, name))
+
     def _init_state_machine(self) -> None:
-        raise NotImplementedError(
-            "_init_state_machine() must be defined in your SdlProcess"
-        )
+        """Define transitions with _event().
+
+        Not needed if all handlers are declared with @on. Transitions added here
+        replace @on transitions for the same state and signal.
+        """
+        if not self._decorated_transitions():
+            raise NotImplementedError(
+                "Use @on or define _init_state_machine() in your SdlProcess"
+            )
 
     def lookup_transition(
         self, signal: SdlSignal | None
@@ -337,6 +397,13 @@ class SdlProcess:
             raise ValidationError("signal", "Cannot lookup transition for None signal")
 
         found = self._FSM.find(self.current_state(), signal.id())
+        if (
+            found is None
+            and isinstance(signal, SdlStoppingSignal)
+            and not self._FSM.handles(SdlStoppingSignal)
+        ):
+            return self._default_stop
+
         if found is None:
             SdlLogger.warning(
                 f"No handler for signal {signal.id()} ({signal.name()}) "
@@ -344,6 +411,9 @@ class SdlProcess:
             )
 
         return found
+
+    async def _default_stop(self, _: SdlSignal) -> None:
+        self.stop_process()
 
     # methods for sdl system to invoke
     async def input(self, signal: SdlSignal) -> None:
@@ -370,15 +440,9 @@ S = TypeVar("S", bound="SdlSingletonProcess")
 class SdlSingletonProcess(SdlProcess):
     """Singleton process base class.
 
-    Ensures only one instance of this process type exists in the system.
-    Subsequent calls to create() return the same instance.
-
-    Class Attributes:
-        _singleton_instance: The singleton instance of this process class.
+    Ensures only one instance of this process type exists in each system.
+    Subsequent calls to create() return the same instance until it is stopped.
     """
-
-    # Class variable for singleton instance (use single underscore for consistency)
-    _singleton_instance: SdlSingletonProcess | None = None
 
     @classmethod
     async def create(
@@ -395,24 +459,23 @@ class SdlSingletonProcess(SdlProcess):
             system: SdlSystem instance to register with (required)
 
         Returns:
-            The singleton process instance (created on first call, returned on subsequent calls)
+            The system's instance of this class, created if none is registered
 
         Raises:
             ValidationError: If system is None
         """
-        if cls._singleton_instance is None:
-            if system is None:
-                raise ValidationError(
-                    "system", "Singleton process creation requires a system instance"
-                )
-            cls._singleton_instance = cls(parent_pid, config_data, system=system)
-            await cls._singleton_instance._register()
-        return cls._singleton_instance  # type: ignore
+        if system is None:
+            raise ValidationError(
+                "system", "Singleton process creation requires a system instance"
+            )
 
-    def _init_state_machine(self) -> None:
-        raise NotImplementedError(
-            "_init_state_machine() must be defined in your SdlProcess"
-        )
+        existing = system.lookup_proc_map(cls.single_pid())
+        if isinstance(existing, cls):
+            return existing
+
+        process = cls(parent_pid, config_data, system=system)
+        await process._register()
+        return process
 
     @classmethod
     def single_pid(cls) -> str:

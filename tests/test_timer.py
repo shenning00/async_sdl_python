@@ -5,25 +5,11 @@ This module tests timer creation, expiry calculation, timer cancellation, and mu
 
 from typing import Optional
 
-import pytest
-
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.timer import SdlTimer
 
 
 class TestSdlTimer:
     """Test cases for SdlTimer class."""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-
-    def test_timer_creation(self) -> None:
-        """Test basic timer creation."""
-        timer = SdlTimer.create()
-        assert timer is not None
-        assert isinstance(timer, SdlTimer)
 
     def test_timer_inherits_from_signal(self) -> None:
         """Test that timer inherits from SdlSignal."""

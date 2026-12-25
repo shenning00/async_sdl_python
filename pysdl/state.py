@@ -35,6 +35,16 @@ class SdlState:
         """
         return f"{self.name()}"
 
+    def __eq__(self, other: object) -> bool:
+        """States are equal when their names are equal."""
+        if not isinstance(other, SdlState):
+            return NotImplemented
+        return self._name == other._name
+
+    def __hash__(self) -> int:
+        """Hash by name, consistent with equality."""
+        return hash(self._name)
+
     def __format__(self, formatspec: str) -> str:
         """Format the state name.
 

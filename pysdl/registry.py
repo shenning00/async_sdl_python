@@ -9,13 +9,14 @@ Example:
 
         from pysdl.registry import SdlRegistry
 
+        registry = SdlRegistry()
+
         # Register a service
-        SdlRegistry.register("database", db_process.pid())
+        registry.add("database", db_process.pid())
 
         # Look up the service
-        db_pid = SdlRegistry.whereis("database")
-        if db_pid:
-            await self.output(query, db_pid)
+        db_pid = registry.get("database")
+        await self.output(query, db_pid)
 """
 
 from __future__ import annotations

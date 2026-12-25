@@ -49,7 +49,6 @@ The central system class managing the event loop, process registry, and signal r
 class SdlSystem:
     proc_map: Dict[str, SdlProcess]       # Process registry
     timer_map: Dict[str, List[SdlTimer]]  # Active timers
-    ready_list: List[SdlProcess]          # Processes with pending signals
     _queue: asyncio.Queue[SdlSignal] | None  # Lazily initialized signal queue
     _stop: bool                            # Stop flag
 ```
@@ -108,7 +107,6 @@ Unregister a process and clean up its resources.
 **Side Effects:**
 - Removes process from `proc_map`
 - Removes all timers for the process from `timer_map`
-- Removes process from `ready_list`
 
 **Example:**
 ```python
@@ -152,7 +150,6 @@ Route a signal to its destination process.
 - `SignalDeliveryError`: If signal delivery to destination fails
 
 **Side Effects:**
-- Adds destination process to `ready_list`
 - Enqueues signal to process inbox
 
 **Example:**
@@ -166,7 +163,7 @@ await system.output(signal)
 
 ---
 
-#### `startTimer(timer: Optional[SdlTimer]) -> None`
+#### `start_timer(timer: Optional[SdlTimer]) -> None`
 
 Start a timer for a process.
 
@@ -187,12 +184,12 @@ Start a timer for a process.
 timer = MyTimer.create()
 timer.set_src(process_pid)
 timer.start(expiry_time_ms)
-system.startTimer(timer)
+system.start_timer(timer)
 ```
 
 ---
 
-#### `stopTimer(timer: Optional[SdlTimer]) -> bool`
+#### `stop_timer(timer: Optional[SdlTimer]) -> bool`
 
 Stop a specific timer.
 
@@ -212,7 +209,7 @@ Stop a specific timer.
 **Example:**
 ```python
 # Usually called by process.stop_timer()
-system.stopTimer(timer)
+system.stop_timer(timer)
 ```
 
 ---
@@ -222,7 +219,7 @@ system.stopTimer(timer)
 Run the main event loop.
 
 **Returns:**
-- `True` when stopped normally
+- `True` once `stop()` is called. The asyncio event loop keeps running, and `run()` can be called again.
 
 **Behavior:**
 - Processes signals from queue
@@ -235,7 +232,7 @@ Run the main event loop.
 async def main():
     system = SdlSystem()
     await MyProcess.create(None, None, system=system)
-    await system.run()  # Runs forever
+    await system.run()  # Runs until system.stop() is called
 
 asyncio.run(main())
 ```
@@ -248,7 +245,7 @@ Signal the system to stop.
 
 **Side Effects:**
 - Sets internal `_stop` flag
-- Event loop will stop on next iteration
+- `run()` returns on its next iteration; the asyncio event loop is not stopped
 
 **Example:**
 ```python
@@ -410,21 +407,20 @@ async def handler(self, signal):
 
 ---
 
-#### `async output(signal: SdlSignal, dst: str) -> bool`
+#### `async output(signal: SdlSignal, dst: str | SdlProcess) -> bool`
 
 Send a signal to another process.
 
 **Parameters:**
 - `signal`: Signal to send
-- `dst`: Destination PID
+- `dst`: Destination process, or its PID
 
 **Returns:**
 - `True` if sent successfully, `False` otherwise
 
 **Side Effects:**
-- Sets signal source to `self.pid()`
-- Sets signal destination to `dst`
-- Routes signal through `SdlSystem`
+- Sends a shallow copy of the signal, with source `self.pid()` and destination `dst`
+- Leaves the original signal unchanged, so it can be sent to several processes
 
 **Raises:**
 - `ValidationError`: If signal is not an SdlSignal instance
@@ -474,7 +470,7 @@ Start a timer with absolute expiry time in seconds.
 
 **Parameters:**
 - `timer`: Timer instance
-- `sec`: Absolute time in seconds when timer should expire
+- `sec`: Absolute time in seconds since the epoch when timer should expire
 
 **Side Effects:**
 - Sets timer source/destination to `self.pid()`
@@ -509,6 +505,7 @@ Stop a running timer.
 
 **Side Effects:**
 - Removes timer from system timer map
+- Cancels the timer signal if the timer has expired but has not been handled yet
 
 **Raises:**
 - `ValidationError`: If timer is not an SdlTimer instance
@@ -527,6 +524,8 @@ Initiate process shutdown.
 
 **Side Effects:**
 - Sends `SdlStoppingSignal` to self
+- If the process has no `SdlStoppingSignal` handler in any state, it is stopped when the signal is processed
+- Otherwise, the handler must call `stop_process()`. A catch-all `SdlStarSignal` handler also receives this signal
 
 **Example:**
 ```python
@@ -553,11 +552,42 @@ async def stopping_handler(self, signal):
 
 ---
 
+### Declaring Handlers
+
+#### `@on(state, signal)`
+
+Mark an async method as the handler for a signal in a state.
+
+- Stack it to handle several states or signals with one method
+- A subclass that overrides the method keeps its transitions
+- `_init_state_machine()` is not needed when every handler uses `@on`
+
+**Raises:**
+- `ValidationError`: If `state` is not an `SdlState` or `signal` is not an `SdlSignal` subclass
+
+**Example:**
+```python
+from pysdl import SdlProcess, SdlStartSignal, SdlState, on, start
+
+class Player(SdlProcess):
+    waiting = SdlState("waiting")
+
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
+        await self.next_state(self.waiting)
+
+    @on(waiting, PingSignal)
+    async def reply(self, signal):
+        await self.output(PongSignal.create(), signal.src())
+```
+
+---
+
 ### Protected Methods (For Subclasses)
 
 #### `_init_state_machine() -> None`
 
-**Must be overridden** by subclasses to define the FSM.
+Override this to define the FSM, unless all handlers are declared with [`@on`](#onstate-signal). Transitions added here replace `@on` transitions for the same state and signal.
 
 **Example:**
 ```python
@@ -581,6 +611,9 @@ Register a state transition handler.
 **Returns:**
 - Self (for method chaining)
 
+**Raises:**
+- `ValidationError`: If the handler is not defined with `async def`
+
 **Example:**
 ```python
 self._event(start, SdlStartSignal, self.start_handler)
@@ -603,7 +636,7 @@ def _init_state_machine(self):
 
 ## SdlSingletonProcess
 
-Base class for singleton processes (only one instance can exist).
+Base class for singleton processes (only one instance can exist in each system).
 
 ### Class Methods
 
@@ -620,8 +653,9 @@ Create or return existing singleton instance.
 - The singleton instance
 
 **Behavior:**
-- First call: Creates new instance
-- Subsequent calls: Returns existing instance
+- First call for a system: Creates new instance
+- Subsequent calls: Returns that system's existing instance
+- After the instance is stopped: Creates a new one
 
 **Example:**
 ```python
@@ -693,12 +727,12 @@ MySignal.id()  # Returns: 10 (example)
 
 ---
 
-#### `create(_data: Optional[Any] = None) -> SdlSignal`
+#### `create(data: Optional[Any] = None) -> SdlSignal`
 
 Factory method to create a signal instance.
 
 **Parameters:**
-- `_data`: Optional data payload
+- `data`: Optional data payload
 
 **Returns:**
 - Signal instance with ID set

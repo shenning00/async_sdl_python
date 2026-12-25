@@ -298,6 +298,19 @@ async def done_handler(self, signal):
     self._system.stop()
 ```
 
+#### 3. Relying on `run()` to stop the event loop
+
+`run()` returns when the system stops, but leaves the asyncio event loop running.
+
+```python
+# PROBLEM
+loop.create_task(main())
+loop.run_forever()  # Never returns
+
+# SOLUTION
+asyncio.run(main())
+```
+
 ---
 
 ### Issue: Import Errors

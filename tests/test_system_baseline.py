@@ -91,7 +91,6 @@ class TestSystemBaseline:
         - Process.stop() unregisters from system instance
         - Process is removed from proc_map
         - All timers for process are removed
-        - Process is removed from ready_list
         """
         process = await BaselineTestProcess.create(None, system=sdl_system)
 
@@ -99,15 +98,11 @@ class TestSystemBaseline:
         timer = TimeoutTimer.create()
         timer.set_src(process.pid())
         timer.set_dst(process.pid())
-        sdl_system.startTimer(timer)
-
-        # Add to ready list
-        sdl_system.ready_list.append(process)
+        sdl_system.start_timer(timer)
 
         # Verify setup
         assert process.pid() in sdl_system.proc_map
         assert process.pid() in sdl_system.timer_map
-        assert process in sdl_system.ready_list
 
         # Unregister process
         sdl_system.unregister(process)
@@ -115,21 +110,18 @@ class TestSystemBaseline:
         # Verify all traces removed
         assert process.pid() not in sdl_system.proc_map
         assert process.pid() not in sdl_system.timer_map
-        assert process not in sdl_system.ready_list
 
     async def test_baseline_signal_delivery_to_registered_process(self, sdl_system):
         """Verify signal delivery works through system instance.
 
         This tests that:
         - system.output() enqueues signal
-        - Destination process is added to ready_list
         - Signal can be retrieved from system queue
         """
         process = await BaselineTestProcess.create(None, system=sdl_system)
 
         # Drain the start signal that was automatically sent
         _ = await sdl_system.get_next_signal()
-        sdl_system.ready_list.clear()
 
         # Create and send signal
         signal = MessageSignal.create()
@@ -140,9 +132,6 @@ class TestSystemBaseline:
 
         # Verify signal was accepted
         assert result is True
-
-        # Verify process is in ready list
-        assert process in sdl_system.ready_list
 
         # Verify signal in queue
         assert not sdl_system._get_queue().empty()
@@ -158,7 +147,6 @@ class TestSystemBaseline:
         This tests that:
         - Sending to nonexistent PID returns False
         - Error signal is generated and sent to source
-        - Source process is added to ready_list if it exists
         """
         source = await BaselineTestProcess.create(None, system=sdl_system)
 
@@ -175,9 +163,6 @@ class TestSystemBaseline:
         # Error signal should be in queue
         assert not sdl_system._get_queue().empty()
 
-        # Source should be in ready list
-        assert source in sdl_system.ready_list
-
         # Retrieve error signal
         error_signal = await sdl_system.get_next_signal()
         assert error_signal.dst() == source.pid()
@@ -186,10 +171,10 @@ class TestSystemBaseline:
         """Verify timer registration and management in system instance.
 
         This tests that:
-        - system.startTimer() adds timer to system timer_map
+        - system.start_timer() adds timer to system timer_map
         - Multiple timers per process are supported
         - Duplicate timers are prevented
-        - system.stopTimer() removes specific timer
+        - system.stop_timer() removes specific timer
         """
         process = await BaselineTestProcess.create(None, system=sdl_system)
 
@@ -197,7 +182,7 @@ class TestSystemBaseline:
         timer1 = TimeoutTimer.create()
         timer1.set_src(process.pid())
         timer1.set_dst(process.pid())
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         # Verify timer added
         assert process.pid() in sdl_system.timer_map
@@ -208,19 +193,19 @@ class TestSystemBaseline:
         timer2.set_src(process.pid())
         timer2.set_dst(process.pid())
         timer2.set_appcorr(1)  # Different appcorr to allow both
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer2)
 
         # Verify both timers present
         assert len(sdl_system.timer_map[process.pid()]) == 2
 
         # Try to add duplicate timer1
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         # Should still be only 2 timers
         assert len(sdl_system.timer_map[process.pid()]) == 2
 
         # Stop timer1
-        result = sdl_system.stopTimer(timer1)
+        result = sdl_system.stop_timer(timer1)
         assert result is True
 
         # Verify only timer2 remains
@@ -247,7 +232,7 @@ class TestSystemBaseline:
         timer1.set_src(process.pid())
         timer1.set_dst(process.pid())
         timer1.start(100)  # Expires at 100ms
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         # Create timer that won't expire
         timer2 = TimeoutTimer.create()
@@ -255,7 +240,7 @@ class TestSystemBaseline:
         timer2.set_dst(process.pid())
         timer2.set_appcorr(1)
         timer2.start(1000)  # Expires at 1000ms
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer2)
 
         # Verify both timers present
         assert len(sdl_system.timer_map[process.pid()]) == 2
@@ -289,11 +274,10 @@ class TestSystemBaseline:
         process2 = await BaselineTestProcess.create(None, system=sdl_system)
         process3 = await BaselineTestProcess.create(None, system=sdl_system)
 
-        # Drain start signals and clear ready list
+        # Drain start signals
         _ = await sdl_system.get_next_signal()
         _ = await sdl_system.get_next_signal()
         _ = await sdl_system.get_next_signal()
-        sdl_system.ready_list.clear()
 
         # Verify all registered
         assert len(sdl_system.proc_map) == 3
@@ -305,12 +289,12 @@ class TestSystemBaseline:
         timer1 = TimeoutTimer.create()
         timer1.set_src(process1.pid())
         timer1.set_dst(process1.pid())
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         timer2 = TimeoutTimer.create()
         timer2.set_src(process2.pid())
         timer2.set_dst(process2.pid())
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer2)
 
         # Verify separate timer entries
         assert process1.pid() in sdl_system.timer_map
@@ -322,11 +306,6 @@ class TestSystemBaseline:
         signal.set_src(process1.pid())
         signal.set_dst(process2.pid())
         await sdl_system.output(signal)
-
-        # Verify process2 in ready list
-        assert process2 in sdl_system.ready_list
-        assert process1 not in sdl_system.ready_list
-        assert process3 not in sdl_system.ready_list
 
         # Unregister process1
         sdl_system.unregister(process1)
@@ -353,10 +332,9 @@ class TestSystemBaseline:
         sender = await BaselineTestProcess.create(None, system=sdl_system)
         receiver = await BaselineTestProcess.create(None, system=sdl_system)
 
-        # Drain start signals and clear ready list
+        # Drain start signals
         _ = await sdl_system.get_next_signal()
         _ = await sdl_system.get_next_signal()
-        sdl_system.ready_list.clear()
 
         # Sender sends message to receiver
         message = MessageSignal.create()
@@ -367,10 +345,6 @@ class TestSystemBaseline:
 
         # Verify success
         assert result is True
-
-        # Verify receiver in ready list (not sender)
-        assert receiver in sdl_system.ready_list
-        assert sender not in sdl_system.ready_list
 
         # Retrieve signal
         retrieved = await sdl_system.get_next_signal()
@@ -425,38 +399,6 @@ class TestSystemBaseline:
         await sdl_system.enqueue(signal)
         assert not queue1.empty()
 
-    async def test_baseline_ready_list_accumulates_processes(self, sdl_system):
-        """Verify ready list accumulates processes waiting for execution.
-
-        This tests that:
-        - Processes receiving signals are added to ready_list
-        - Same process can appear multiple times if it receives multiple signals
-        - Ready list is a simple list, not a set
-        """
-        process = await BaselineTestProcess.create(None, system=sdl_system)
-
-        # Drain start signal and clear ready list
-        _ = await sdl_system.get_next_signal()
-        sdl_system.ready_list.clear()
-
-        # Send multiple signals
-        signal1 = MessageSignal.create()
-        signal1.set_src(process.pid())
-        signal1.set_dst(process.pid())
-        await sdl_system.output(signal1)
-
-        signal2 = MessageSignal.create()
-        signal2.set_src(process.pid())
-        signal2.set_dst(process.pid())
-        await sdl_system.output(signal2)
-
-        # Process should appear twice in ready list
-        ready_count = sdl_system.ready_list.count(process)
-        assert ready_count == 2
-
-        # Verify both signals in queue
-        assert sdl_system._get_queue().qsize() == 2
-
     async def test_multiple_systems_isolated_process_maps(self):
         """Verify multiple system instances have completely isolated process maps.
 
@@ -510,13 +452,13 @@ class TestSystemBaseline:
         timer1 = TimeoutTimer.create()
         timer1.set_src(process1.pid())
         timer1.set_dst(process1.pid())
-        system1.startTimer(timer1)
+        system1.start_timer(timer1)
 
         # Create and start timer in system2
         timer2 = TimeoutTimer.create()
         timer2.set_src(process2.pid())
         timer2.set_dst(process2.pid())
-        system2.startTimer(timer2)
+        system2.start_timer(timer2)
 
         # Verify isolation
         assert process1.pid() in system1.timer_map
@@ -571,51 +513,6 @@ class TestSystemBaseline:
         assert retrieved2 is signal2
         assert retrieved1.dst() == process1.pid()
         assert retrieved2.dst() == process2.pid()
-
-    async def test_multiple_systems_isolated_ready_lists(self):
-        """Verify multiple system instances have isolated ready lists.
-
-        This tests that:
-        - Processes added to ready_list in system1 don't appear in system2
-        - Processes added to ready_list in system2 don't appear in system1
-        - Each system maintains its own ready list
-        """
-        system1 = SdlSystem()
-        system2 = SdlSystem()
-
-        # Create processes in each system
-        process1 = await BaselineTestProcess.create(None, system=system1)
-        process2 = await BaselineTestProcess.create(None, system=system2)
-
-        # Drain start signals and clear ready lists
-        _ = await system1.get_next_signal()
-        _ = await system2.get_next_signal()
-        system1.ready_list.clear()
-        system2.ready_list.clear()
-
-        # Send signal to process1 (adds to system1's ready list)
-        signal1 = MessageSignal.create()
-        signal1.set_src(process1.pid())
-        signal1.set_dst(process1.pid())
-        await system1.output(signal1)
-
-        # Verify process1 only in system1's ready list
-        assert process1 in system1.ready_list
-        assert process1 not in system2.ready_list
-        assert len(system1.ready_list) == 1
-        assert len(system2.ready_list) == 0
-
-        # Send signal to process2 (adds to system2's ready list)
-        signal2 = MessageSignal.create()
-        signal2.set_src(process2.pid())
-        signal2.set_dst(process2.pid())
-        await system2.output(signal2)
-
-        # Verify isolation
-        assert process2 in system2.ready_list
-        assert process2 not in system1.ready_list
-        assert len(system1.ready_list) == 1
-        assert len(system2.ready_list) == 1
 
     async def test_multiple_systems_independent_stop_flags(self):
         """Verify multiple system instances have independent stop flags.

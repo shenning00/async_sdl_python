@@ -29,12 +29,6 @@ class TestSdlRegistry:
         assert registry1 is registry2
         assert id(registry1) == id(registry2)
 
-    def test_init_registry_not_none(self) -> None:
-        """Test that creating a registry returns a valid instance."""
-        registry = SdlRegistry()
-        assert registry is not None
-        assert isinstance(registry, SdlRegistry)
-
     def test_add_and_get_string_value(self) -> None:
         """Test adding and retrieving a string value."""
         registry = SdlRegistry()

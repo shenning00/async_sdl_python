@@ -5,25 +5,11 @@ This module tests signal creation, source/destination handling, and signal routi
 
 from typing import Optional
 
-import pytest
-
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.signal import SdlSignal
 
 
 class TestSdlSignal:
     """Test cases for SdlSignal class."""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-
-    def test_signal_creation(self) -> None:
-        """Test basic signal creation."""
-        signal = SdlSignal.create()
-        assert signal is not None
-        assert isinstance(signal, SdlSignal)
 
     def test_signal_id_assignment(self) -> None:
         """Test that signals get unique IDs."""

@@ -18,7 +18,6 @@ from pysdl.exceptions import (
     TimerError,
     ValidationError,
 )
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.process import SdlProcess
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, start
@@ -77,16 +76,6 @@ def sdl_system():
 
 class TestCustomExceptions:
     """Test custom exception classes"""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self):
-        """Reset state before each test."""
-        from pysdl.signal import SdlSignal
-        from pysdl.timer import SdlTimer
-
-        SdlIdGenerator._id = 0
-        SdlSignal._id = None
-        SdlTimer._id = None
 
     @pytest.fixture
     def sdl_system(self):
@@ -299,13 +288,13 @@ class TestSystemErrorHandling:
     async def test_start_timer_none(self, sdl_system):
         """Test starting None timer raises ValidationError"""
         with pytest.raises(ValidationError):
-            sdl_system.startTimer(None)
+            sdl_system.start_timer(None)
 
     @pytest.mark.asyncio
     async def test_stop_timer_none(self, sdl_system):
         """Test stopping None timer raises ValidationError"""
         with pytest.raises(ValidationError):
-            sdl_system.stopTimer(None)
+            sdl_system.stop_timer(None)
 
 
 class TestProcessErrorHandling:

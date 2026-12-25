@@ -14,7 +14,6 @@ from pysdl.exceptions import (
     TimerError,
     ValidationError,
 )
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.process import SdlProcess
 from pysdl.signal import SdlSignal
 from pysdl.state import start
@@ -36,13 +35,6 @@ class TestProcess(SdlProcess):
 
 class TestSdlSystemErrorPaths:
     """Test cases for SdlSystem error handling and edge cases."""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self):
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-        SdlSignal._id = None
-        SdlTimer._id = None
 
     @pytest.fixture
     def sdl_system(self):
@@ -254,7 +246,7 @@ class TestSdlSystemErrorPaths:
             )
 
     # =====================================================================
-    # startTimer() Error Paths
+    # start_timer() Error Paths
     # =====================================================================
 
     def test_start_timer_with_no_source_pid_raises_timer_error(
@@ -268,33 +260,33 @@ class TestSdlSystemErrorPaths:
         timer.set_src("")  # Empty source
 
         with pytest.raises(TimerError, match="Timer has no source PID"):
-            sdl_system.startTimer(timer)
+            sdl_system.start_timer(timer)
 
     def test_start_timer_handles_validation_error_from_stop_timer(
         self, sdl_system
     ) -> None:
-        """Test startTimer handles ValidationError from stopTimer gracefully.
+        """Test start_timer handles ValidationError from stop_timer gracefully.
 
-        Covers lines 249-251: ValidationError handling in startTimer.
-        This path is executed when stopTimer raises ValidationError, which
+        Covers lines 249-251: ValidationError handling in start_timer.
+        This path is executed when stop_timer raises ValidationError, which
         is caught and ignored (timer not running is fine).
         """
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
 
-        # Mock stopTimer to raise ValidationError
+        # Mock stop_timer to raise ValidationError
         with patch.object(
-            sdl_system, "stopTimer", side_effect=ValidationError("timer", "Test error")
+            sdl_system, "stop_timer", side_effect=ValidationError("timer", "Test error")
         ):
             # This should not raise - ValidationError is caught
-            sdl_system.startTimer(timer)
+            sdl_system.start_timer(timer)
 
             # Timer should be started despite ValidationError
             assert "Process(0.0)" in sdl_system.timer_map
             assert timer in sdl_system.timer_map["Process(0.0)"]
 
     # =====================================================================
-    # stopTimer() Error Paths
+    # stop_timer() Error Paths
     # =====================================================================
 
     def test_stop_timer_with_no_source_pid_logs_warning(self, sdl_system) -> None:
@@ -306,7 +298,7 @@ class TestSdlSystemErrorPaths:
         timer.set_src("")  # Empty source
 
         with patch("pysdl.system.SdlLogger.warning") as mock_warning:
-            result = sdl_system.stopTimer(timer)
+            result = sdl_system.stop_timer(timer)
 
             assert result is False
             mock_warning.assert_called()
@@ -410,7 +402,7 @@ class TestSdlSystemErrorPaths:
         timer.set_dst("Process(0.0)")
         timer.start(100)  # Will expire at 100ms
 
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         with patch("pysdl.system.SdlLogger.warning") as mock_warning:
             # Expire at 200ms - timer should expire
@@ -456,7 +448,7 @@ class TestSdlSystemErrorPaths:
 
     @pytest.mark.asyncio
     async def test_expire_stop_timer_failure_logs_warning(self, sdl_system) -> None:
-        """Test expire logs warning when stopTimer raises exception.
+        """Test expire logs warning when stop_timer raises exception.
 
         Covers lines 438-440: Exception handling when removing expired timer.
         """
@@ -466,22 +458,22 @@ class TestSdlSystemErrorPaths:
         timer.set_dst("Process(0.0)")
         timer.start(100)
 
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         # Create process to allow delivery
         process = TestProcess(None, system=sdl_system)
         sdl_system.proc_map["Process(0.0)"] = process
 
-        # Mock stopTimer to raise exception
+        # Mock stop_timer to raise exception
         with (
             patch.object(
-                sdl_system, "stopTimer", side_effect=RuntimeError("Cannot stop timer")
+                sdl_system, "stop_timer", side_effect=RuntimeError("Cannot stop timer")
             ),
             patch("pysdl.system.SdlLogger.warning") as mock_warning,
         ):
             await sdl_system.expire(200)
 
-            # Warning should be logged for stopTimer failure
+            # Warning should be logged for stop_timer failure
             warning_calls = [str(call) for call in mock_warning.call_args_list]
             assert any(
                 "error removing expired timer" in call.lower() for call in warning_calls
@@ -491,7 +483,7 @@ class TestSdlSystemErrorPaths:
     async def test_expire_already_stopped_timer_logs_warning(self, sdl_system) -> None:
         """Test expire logs warning when timer was already stopped.
 
-        Covers line 438: Warning when stopTimer returns False.
+        Covers line 438: Warning when stop_timer returns False.
         """
         # Create a valid expired timer
         timer = SdlTimer.create()
@@ -499,14 +491,14 @@ class TestSdlSystemErrorPaths:
         timer.set_dst("Process(0.0)")
         timer.start(100)
 
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         # Create process to allow delivery
         process = TestProcess(None, system=sdl_system)
         sdl_system.proc_map["Process(0.0)"] = process
 
-        # Mock stopTimer to return False (already stopped)
-        with patch.object(sdl_system, "stopTimer", return_value=False):
+        # Mock stop_timer to return False (already stopped)
+        with patch.object(sdl_system, "stop_timer", return_value=False):
             with patch("pysdl.system.SdlLogger.warning") as mock_warning:
                 await sdl_system.expire(200)
 

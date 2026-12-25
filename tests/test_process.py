@@ -8,7 +8,6 @@ from typing import Any, Optional
 import pytest
 
 from pysdl.exceptions import ValidationError
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.process import SdlProcess, SdlSingletonProcess
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, start
@@ -19,19 +18,6 @@ from pysdl.timer import SdlTimer
 
 class TestSdlProcess:
     """Test cases for SdlProcess class."""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        from pysdl.signal import SdlSignal
-        from pysdl.timer import SdlTimer
-
-        SdlIdGenerator._id = 0
-        # Reset Signal and Timer class IDs to prevent cross-test contamination
-        SdlSignal._id = None
-        SdlTimer._id = None
-        # Reset process instance counter
-        self.TestProcess._instance_count = 0
 
     @pytest.fixture
     def sdl_system(self) -> SdlSystem:
@@ -68,8 +54,7 @@ class TestSdlProcess:
     def test_process_creation_without_registration(self, sdl_system) -> None:
         """Test creating a process without registration."""
         process = self.TestProcess(None, system=sdl_system)
-        assert process is not None
-        assert isinstance(process, SdlProcess)
+        assert sdl_system.lookup_proc_map(process.pid()) is None
 
     @pytest.mark.asyncio
     async def test_process_create_with_registration(self, sdl_system) -> None:
@@ -109,9 +94,9 @@ class TestSdlProcess:
         p2 = self.TestProcess(None, system=sdl_system)
         p3 = self.TestProcess(None, system=sdl_system)
 
-        assert p1.instance() == 1
-        assert p2.instance() == 2
-        assert p3.instance() == 3
+        first = p1.instance()
+        assert p2.instance() == first + 1
+        assert p3.instance() == first + 2
 
     def test_process_name(self, sdl_system) -> None:
         """Test process name matches class name."""
@@ -176,8 +161,12 @@ class TestSdlProcess:
         result = await sender.output(test_signal, receiver.pid())
 
         assert result is True
-        assert test_signal.src() == sender.pid()
-        assert test_signal.dst() == receiver.pid()
+        sent = [
+            await sdl_system.get_next_signal()
+            for _ in range(sdl_system._get_queue().qsize())
+        ][-1]
+        assert sent.src() == sender.pid()
+        assert sent.dst() == receiver.pid()
 
     @pytest.mark.asyncio
     async def test_process_output_rejects_non_signal(self, sdl_system) -> None:
@@ -286,7 +275,7 @@ class TestSdlProcess:
         process = self.TestProcess(None, system=sdl_system)
         process._init_state_machine()  # Initialize state machine manually
         handler = process.lookup_transition(SdlStartSignal.create())
-        assert handler is not None
+        assert handler == process.handle_start
 
     def test_process_lookup_transition_not_found(self, sdl_system) -> None:
         """Test looking up non-existent transition."""
@@ -473,18 +462,19 @@ class TestSdlProcess:
             process.start_timer_abs(timer, -1)
 
     @pytest.mark.asyncio
-    async def test_process_stop_timer_not_active(self, sdl_system) -> None:
+    async def test_process_stop_timer_not_active(self, sdl_system, caplog) -> None:
         """Test stopping a timer that was never started."""
         process = await self.TestProcess.create(None, system=sdl_system)
         timer = SdlTimer.create()
 
-        # Stop timer that was never started - should log warning but not raise
         process.stop_timer(timer)
 
-        # No exception should be raised
+        assert "was not active" in caplog.text
 
     @pytest.mark.asyncio
-    async def test_process_stop_timer_exception_handling(self, sdl_system) -> None:
+    async def test_process_stop_timer_exception_handling(
+        self, sdl_system, caplog
+    ) -> None:
         """Test exception handling in stop_timer."""
         process = await self.TestProcess.create(None, system=sdl_system)
         timer = SdlTimer.create()
@@ -492,19 +482,22 @@ class TestSdlProcess:
         # Start timer
         process.start_timer(timer, 1000)
 
-        # Mock system.stopTimer to raise exception
-        original_stop = sdl_system.stopTimer
+        # Mock system.stop_timer to raise exception
+        original_stop = sdl_system.stop_timer
 
         def mock_stop_timer(t):
             raise RuntimeError("Simulated error")
 
-        sdl_system.stopTimer = mock_stop_timer  # type: ignore
+        sdl_system.stop_timer = mock_stop_timer  # type: ignore
 
         # Should handle exception gracefully
         process.stop_timer(timer)
 
         # Restore original
-        sdl_system.stopTimer = original_stop
+        sdl_system.stop_timer = original_stop
+
+        assert "Error stopping timer" in caplog.text
+        assert "Simulated error" in caplog.text
 
     def test_process_done_method(self, sdl_system) -> None:
         """Test _done() method calls FSM done."""
@@ -521,13 +514,6 @@ class TestSdlProcess:
 class TestSdlSingletonProcess:
     """Test cases for SdlSingletonProcess class."""
 
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-        # Clear singleton instances
-        SdlSingletonProcess._singleton_instance = None
-
     @pytest.fixture
     def sdl_system(self) -> SdlSystem:
         """Provide a fresh SdlSystem instance for each test."""
@@ -542,13 +528,6 @@ class TestSdlSingletonProcess:
 
         async def handle_start(self, signal: SdlSignal) -> None:
             """Handle start signal."""
-
-    @pytest.mark.asyncio
-    async def test_singleton_creation(self, sdl_system) -> None:
-        """Test singleton process creation."""
-        process = await self.TestSingleton.create(None, system=sdl_system)
-        assert process is not None
-        assert isinstance(process, SdlSingletonProcess)
 
     @pytest.mark.asyncio
     async def test_singleton_returns_same_instance(self, sdl_system) -> None:
@@ -586,9 +565,6 @@ class TestSdlSingletonProcess:
     @pytest.mark.asyncio
     async def test_singleton_create_without_system(self) -> None:
         """Test that singleton create() raises ValidationError when system is None."""
-        # Reset singleton instance
-        self.TestSingleton._singleton_instance = None
-
         with pytest.raises(
             ValidationError,
             match="Singleton process creation requires a system instance",
