@@ -22,12 +22,6 @@ from pysdl.system_signals import (
 class TestSdlStartSignal:
     """Test SdlStartSignal class."""
 
-    def test_start_signal_creation(self):
-        """Test creating a SdlStartSignal instance."""
-        signal = SdlStartSignal.create()
-        assert signal is not None
-        assert isinstance(signal, SdlStartSignal)
-
     def test_start_signal_str_format(self):
         """Test __str__ method returns formatted string with brackets."""
         signal = SdlStartSignal.create()
@@ -49,12 +43,6 @@ class TestSdlStartSignal:
 
 class TestSdlStoppingSignal:
     """Test SdlStoppingSignal class."""
-
-    def test_stopping_signal_creation(self):
-        """Test creating a SdlStoppingSignal instance."""
-        signal = SdlStoppingSignal.create()
-        assert signal is not None
-        assert isinstance(signal, SdlStoppingSignal)
 
     def test_stopping_signal_str_format(self):
         """Test __str__ method returns formatted string with brackets."""
@@ -78,12 +66,6 @@ class TestSdlStoppingSignal:
 class TestSdlStopSignal:
     """Test SdlStopSignal class (reserved for future use)."""
 
-    def test_stop_signal_creation(self):
-        """Test creating a SdlStopSignal instance."""
-        signal = SdlStopSignal.create()
-        assert signal is not None
-        assert isinstance(signal, SdlStopSignal)
-
     def test_stop_signal_str_format(self):
         """Test __str__ method returns formatted string with brackets."""
         signal = SdlStopSignal.create()
@@ -105,12 +87,6 @@ class TestSdlStopSignal:
 
 class TestSdlStarSignal:
     """Test SdlStarSignal class for wildcard signal handling."""
-
-    def test_star_signal_creation(self):
-        """Test creating a SdlStarSignal instance."""
-        signal = SdlStarSignal.create()
-        assert signal is not None
-        assert isinstance(signal, SdlStarSignal)
 
     def test_star_signal_str_format(self):
         """Test __str__ method returns formatted string with brackets."""

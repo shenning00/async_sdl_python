@@ -10,12 +10,6 @@ from pysdl.state import SdlState, star, start, wait
 class TestSdlState:
     """Test cases for SdlState class."""
 
-    def test_state_creation(self) -> None:
-        """Test basic state creation."""
-        state = SdlState("test_state")
-        assert state is not None
-        assert isinstance(state, SdlState)
-
     def test_state_name(self) -> None:
         """Test state name() method returns the state name."""
         state = SdlState("my_state")

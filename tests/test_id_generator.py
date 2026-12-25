@@ -12,12 +12,12 @@ class TestSdlIdGenerator:
     """Test cases for SdlIdGenerator class."""
 
     @pytest.fixture(autouse=True)
-    def reset_id_generator(self) -> None:
-        """Reset the ID generator state before each test.
+    def reset_id_generator(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Start each test at 0, then restore the counter.
 
-        This ensures tests are isolated and don't depend on execution order.
+        Leaving it reset would give later classes IDs that are already in use.
         """
-        SdlIdGenerator._id = 0
+        monkeypatch.setattr(SdlIdGenerator, "_id", 0)
 
     def test_initial_id_is_zero(self) -> None:
         """Test that the initial ID is 0."""
@@ -48,12 +48,3 @@ class TestSdlIdGenerator:
         assert SdlIdGenerator.id() == 1
         assert SdlIdGenerator.id() == 1
         assert SdlIdGenerator.id() == 1
-
-    def test_instantiation_allowed(self) -> None:
-        """Test that the class can be instantiated without errors.
-
-        While the class is designed to be used via static methods,
-        instantiation should not raise an exception.
-        """
-        instance = SdlIdGenerator()
-        assert instance is not None

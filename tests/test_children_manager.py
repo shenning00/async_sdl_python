@@ -25,11 +25,6 @@ class TestSdlChildrenManager:
         process.pid.return_value = "TestProcess(0.0)"
         return process
 
-    def test_manager_creation(self, manager: SdlChildrenManager) -> None:
-        """Test basic manager creation."""
-        assert manager is not None
-        assert isinstance(manager, SdlChildrenManager)
-
     def test_manager_initial_empty(self, manager: SdlChildrenManager) -> None:
         """Test that manager starts with no children."""
         assert manager.get_count() == 0

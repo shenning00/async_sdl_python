@@ -14,7 +14,6 @@ from pysdl.exceptions import (
     TimerError,
     ValidationError,
 )
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.process import SdlProcess
 from pysdl.signal import SdlSignal
 from pysdl.state import start
@@ -36,13 +35,6 @@ class TestProcess(SdlProcess):
 
 class TestSdlSystemErrorPaths:
     """Test cases for SdlSystem error handling and edge cases."""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self):
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-        SdlSignal._id = None
-        SdlTimer._id = None
 
     @pytest.fixture
     def sdl_system(self):

@@ -6,13 +6,11 @@ specific signals from any state.
 
 import pytest
 
-from pysdl.id_generator import SdlIdGenerator
 from pysdl.process import SdlProcess
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, star, start
 from pysdl.system import SdlSystem
 from pysdl.system_signals import SdlStarSignal, SdlStartSignal
-from pysdl.timer import SdlTimer
 
 
 # Test signals
@@ -77,19 +75,6 @@ def sdl_system():
 
 class TestStarStateMatching:
     """Test cases for star state (Priority 2) wildcard matching."""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-        # Reset Signal and Timer class IDs to prevent cross-test contamination
-        SdlSignal._id = None
-        SdlTimer._id = None
-        # Also reset test signal IDs to prevent collision
-        TestSignalA._id = None
-        TestSignalB._id = None
-        EmergencyStopSignal._id = None
-        SdlStarSignal._id = None
 
     @pytest.mark.asyncio
     async def test_star_state_handler_works_from_any_state(self, sdl_system):
@@ -418,19 +403,6 @@ class ProcessWithStarSignal(SdlProcess):
 class TestStarSignalMatching:
     """Test cases for star signal (Priority 3) wildcard matching."""
 
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-        # Reset Signal and Timer class IDs to prevent cross-test contamination
-        SdlSignal._id = None
-        SdlTimer._id = None
-        # Also reset test signal IDs to prevent collision
-        TestSignalA._id = None
-        TestSignalB._id = None
-        EmergencyStopSignal._id = None
-        SdlStarSignal._id = None
-
     @pytest.mark.asyncio
     async def test_star_signal_catches_any_signal_type(self, sdl_system):
         """Test that star signal handler matches any signal type in specific state."""
@@ -639,19 +611,6 @@ class TestStarSignalMatching:
 
 class TestPriorityAndDoubleStar:
     """Test cases for priority ordering and double star (Priority 4) wildcard matching."""
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-        # Reset Signal and Timer class IDs to prevent cross-test contamination
-        SdlSignal._id = None
-        SdlTimer._id = None
-        # Also reset test signal IDs to prevent collision
-        TestSignalA._id = None
-        TestSignalB._id = None
-        EmergencyStopSignal._id = None
-        SdlStarSignal._id = None
 
     @pytest.mark.asyncio
     async def test_all_four_priority_levels(self, sdl_system):
@@ -1032,19 +991,6 @@ class TestStarMatchingIntegration:
     These tests verify star matching works with actual signal delivery,
     state transitions, and multiple processes interacting.
     """
-
-    @pytest.fixture(autouse=True)
-    def reset_state(self) -> None:
-        """Reset state before each test."""
-        SdlIdGenerator._id = 0
-        # Reset Signal and Timer class IDs to prevent cross-test contamination
-        SdlSignal._id = None
-        SdlTimer._id = None
-        # Also reset test signal IDs to prevent collision
-        TestSignalA._id = None
-        TestSignalB._id = None
-        EmergencyStopSignal._id = None
-        SdlStarSignal._id = None
 
     @pytest.mark.asyncio
     async def test_star_state_emergency_stop_integration(self, sdl_system):

@@ -262,6 +262,7 @@ class TestStates:
         assert SdlState("x") == SdlState("x")
         assert SdlState("x") != SdlState("y")
         assert SdlState("x") != "x"
+        assert (SdlState("x") == "x") is False
         assert len({SdlState("x"), SdlState("x")}) == 1
 
     async def test_handler_found_for_recreated_state(self, system: SdlSystem) -> None:
