@@ -220,6 +220,7 @@ class TestMainLoop:
     )
     async def test_survives_internal_error(
         self,
+        *,
         system: SdlSystem,
         worker: Worker,
         run_until: Any,
