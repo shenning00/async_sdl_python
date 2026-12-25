@@ -22,12 +22,12 @@ from .exceptions import (
     ValidationError,
 )
 from .id_generator import SdlIdGenerator
-from .logger import SdlLogger
+from .logger import LogCategory, SdlLogger
 from .process import SdlProcess, SdlSingletonProcess
 from .registry import SdlRegistry
 from .signal import SdlSignal
-from .state import SdlState, start
-from .state_machine import SdlStateMachine
+from .state import SdlState, star, start, wait
+from .state_machine import SdlStateMachine, on
 from .system import SdlSystem
 
 # System signals
@@ -53,8 +53,14 @@ __all__ = [
     "SdlStateMachine",
     "SdlSystem",
     "SdlTimer",
+    # Handler decorator
+    "on",
+    # Logging categories
+    "LogCategory",
     # State constants
+    "star",
     "start",
+    "wait",
     # System signals
     "SdlProcessNotExistSignal",
     "SdlStarSignal",

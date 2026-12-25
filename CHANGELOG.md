@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
+- `SdlProcess.output()` accepts a process as well as a PID
+- `star`, `wait`, `on`, and `LogCategory` can be imported from `pysdl`
+
+### Deprecated
+- `SdlSystem.startTimer()` and `stopTimer()`; use `start_timer()` and `stop_timer()`
+
 ### Fixed
+- `create(data=...)` works as documented for signals and timers. The parameter was
+  named `_data`
 - Sending one signal object to several processes no longer misroutes it
 - Signal, timer, and process subclasses no longer share their parent's ID
 - Saved signals are replayed once, with their original sender
@@ -28,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A handler registered for a signal class no longer matches its subclasses, which
   previously happened only if the parent's ID was assigned first
 - `SdlSingletonProcess.create()` always requires `system`
+- `SdlProcess.stop()` stops a process that has no `SdlStoppingSignal` handler
+- Registering a handler that is not defined with `async def` raises `ValidationError`
 - Optimized CI cache configuration
 - Removed temporary test scripts and improved .gitignore
 

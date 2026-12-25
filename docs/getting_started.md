@@ -11,10 +11,11 @@ This tutorial will teach you PySDL step-by-step by building progressively comple
 5. [State Transitions](#state-transitions)
 6. [Using Timers](#using-timers)
 7. [Process Hierarchies](#process-hierarchies)
-8. [Star Wildcard Matching](#star-wildcard-matching)
-9. [Common Patterns](#common-patterns)
-10. [Troubleshooting Tips](#troubleshooting-tips)
-11. [Next Steps](#next-steps)
+8. [Declaring Handlers with `@on`](#declaring-handlers-with-on)
+9. [Star Wildcard Matching](#star-wildcard-matching)
+10. [Common Patterns](#common-patterns)
+11. [Troubleshooting Tips](#troubleshooting-tips)
+12. [Next Steps](#next-steps)
 
 ---
 
@@ -577,6 +578,49 @@ class AdvancedSupervisor(SdlProcess):
 - **`get_parent()`**: Children can access parent PID
 - **SdlChildrenManager**: Track and filter children with metadata
 - **Supervision**: Parent can monitor and control children
+
+---
+
+## Declaring Handlers with `@on`
+
+Instead of writing `_init_state_machine()`, you can mark each handler with the state and signal it handles:
+
+```python
+import asyncio
+from pysdl import (
+    SdlProcess, SdlSignal, SdlStartSignal, SdlState, SdlSystem, on, start
+)
+
+
+class Ping(SdlSignal):
+    """Sent back and forth."""
+
+
+class Player(SdlProcess):
+    waiting = SdlState("waiting")
+
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
+        await self.next_state(self.waiting)
+
+    @on(waiting, Ping)
+    async def finish(self, signal):
+        print(f"{self.pid()} got ping from {signal.src()}")
+        self._system.stop()
+
+
+async def main():
+    system = SdlSystem()
+    alice = await Player.create(None, system=system)
+    bob = await Player.create(None, system=system)
+    await alice.output(Ping.create(), bob)
+    await system.run()
+
+
+asyncio.run(main())
+```
+
+Both styles work, and can be combined in one process.
 
 ---
 

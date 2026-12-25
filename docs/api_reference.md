@@ -163,7 +163,7 @@ await system.output(signal)
 
 ---
 
-#### `startTimer(timer: Optional[SdlTimer]) -> None`
+#### `start_timer(timer: Optional[SdlTimer]) -> None`
 
 Start a timer for a process.
 
@@ -184,12 +184,12 @@ Start a timer for a process.
 timer = MyTimer.create()
 timer.set_src(process_pid)
 timer.start(expiry_time_ms)
-system.startTimer(timer)
+system.start_timer(timer)
 ```
 
 ---
 
-#### `stopTimer(timer: Optional[SdlTimer]) -> bool`
+#### `stop_timer(timer: Optional[SdlTimer]) -> bool`
 
 Stop a specific timer.
 
@@ -209,7 +209,7 @@ Stop a specific timer.
 **Example:**
 ```python
 # Usually called by process.stop_timer()
-system.stopTimer(timer)
+system.stop_timer(timer)
 ```
 
 ---
@@ -407,13 +407,13 @@ async def handler(self, signal):
 
 ---
 
-#### `async output(signal: SdlSignal, dst: str) -> bool`
+#### `async output(signal: SdlSignal, dst: str | SdlProcess) -> bool`
 
 Send a signal to another process.
 
 **Parameters:**
 - `signal`: Signal to send
-- `dst`: Destination PID
+- `dst`: Destination process, or its PID
 
 **Returns:**
 - `True` if sent successfully, `False` otherwise
@@ -524,6 +524,8 @@ Initiate process shutdown.
 
 **Side Effects:**
 - Sends `SdlStoppingSignal` to self
+- If the process has no `SdlStoppingSignal` handler in any state, it is stopped when the signal is processed
+- Otherwise, the handler must call `stop_process()`. A catch-all `SdlStarSignal` handler also receives this signal
 
 **Example:**
 ```python
@@ -550,11 +552,42 @@ async def stopping_handler(self, signal):
 
 ---
 
+### Declaring Handlers
+
+#### `@on(state, signal)`
+
+Mark an async method as the handler for a signal in a state.
+
+- Stack it to handle several states or signals with one method
+- A subclass that overrides the method keeps its transitions
+- `_init_state_machine()` is not needed when every handler uses `@on`
+
+**Raises:**
+- `ValidationError`: If `state` is not an `SdlState` or `signal` is not an `SdlSignal` subclass
+
+**Example:**
+```python
+from pysdl import SdlProcess, SdlStartSignal, SdlState, on, start
+
+class Player(SdlProcess):
+    waiting = SdlState("waiting")
+
+    @on(start, SdlStartSignal)
+    async def begin(self, signal):
+        await self.next_state(self.waiting)
+
+    @on(waiting, PingSignal)
+    async def reply(self, signal):
+        await self.output(PongSignal.create(), signal.src())
+```
+
+---
+
 ### Protected Methods (For Subclasses)
 
 #### `_init_state_machine() -> None`
 
-**Must be overridden** by subclasses to define the FSM.
+Override this to define the FSM, unless all handlers are declared with [`@on`](#onstate-signal). Transitions added here replace `@on` transitions for the same state and signal.
 
 **Example:**
 ```python
@@ -577,6 +610,9 @@ Register a state transition handler.
 
 **Returns:**
 - Self (for method chaining)
+
+**Raises:**
+- `ValidationError`: If the handler is not defined with `async def`
 
 **Example:**
 ```python
@@ -691,12 +727,12 @@ MySignal.id()  # Returns: 10 (example)
 
 ---
 
-#### `create(_data: Optional[Any] = None) -> SdlSignal`
+#### `create(data: Optional[Any] = None) -> SdlSignal`
 
 Factory method to create a signal instance.
 
 **Parameters:**
-- `_data`: Optional data payload
+- `data`: Optional data payload
 
 **Returns:**
 - Signal instance with ID set

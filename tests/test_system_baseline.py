@@ -98,7 +98,7 @@ class TestSystemBaseline:
         timer = TimeoutTimer.create()
         timer.set_src(process.pid())
         timer.set_dst(process.pid())
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         # Verify setup
         assert process.pid() in sdl_system.proc_map
@@ -171,10 +171,10 @@ class TestSystemBaseline:
         """Verify timer registration and management in system instance.
 
         This tests that:
-        - system.startTimer() adds timer to system timer_map
+        - system.start_timer() adds timer to system timer_map
         - Multiple timers per process are supported
         - Duplicate timers are prevented
-        - system.stopTimer() removes specific timer
+        - system.stop_timer() removes specific timer
         """
         process = await BaselineTestProcess.create(None, system=sdl_system)
 
@@ -182,7 +182,7 @@ class TestSystemBaseline:
         timer1 = TimeoutTimer.create()
         timer1.set_src(process.pid())
         timer1.set_dst(process.pid())
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         # Verify timer added
         assert process.pid() in sdl_system.timer_map
@@ -193,19 +193,19 @@ class TestSystemBaseline:
         timer2.set_src(process.pid())
         timer2.set_dst(process.pid())
         timer2.set_appcorr(1)  # Different appcorr to allow both
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer2)
 
         # Verify both timers present
         assert len(sdl_system.timer_map[process.pid()]) == 2
 
         # Try to add duplicate timer1
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         # Should still be only 2 timers
         assert len(sdl_system.timer_map[process.pid()]) == 2
 
         # Stop timer1
-        result = sdl_system.stopTimer(timer1)
+        result = sdl_system.stop_timer(timer1)
         assert result is True
 
         # Verify only timer2 remains
@@ -232,7 +232,7 @@ class TestSystemBaseline:
         timer1.set_src(process.pid())
         timer1.set_dst(process.pid())
         timer1.start(100)  # Expires at 100ms
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         # Create timer that won't expire
         timer2 = TimeoutTimer.create()
@@ -240,7 +240,7 @@ class TestSystemBaseline:
         timer2.set_dst(process.pid())
         timer2.set_appcorr(1)
         timer2.start(1000)  # Expires at 1000ms
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer2)
 
         # Verify both timers present
         assert len(sdl_system.timer_map[process.pid()]) == 2
@@ -289,12 +289,12 @@ class TestSystemBaseline:
         timer1 = TimeoutTimer.create()
         timer1.set_src(process1.pid())
         timer1.set_dst(process1.pid())
-        sdl_system.startTimer(timer1)
+        sdl_system.start_timer(timer1)
 
         timer2 = TimeoutTimer.create()
         timer2.set_src(process2.pid())
         timer2.set_dst(process2.pid())
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer2)
 
         # Verify separate timer entries
         assert process1.pid() in sdl_system.timer_map
@@ -452,13 +452,13 @@ class TestSystemBaseline:
         timer1 = TimeoutTimer.create()
         timer1.set_src(process1.pid())
         timer1.set_dst(process1.pid())
-        system1.startTimer(timer1)
+        system1.start_timer(timer1)
 
         # Create and start timer in system2
         timer2 = TimeoutTimer.create()
         timer2.set_src(process2.pid())
         timer2.set_dst(process2.pid())
-        system2.startTimer(timer2)
+        system2.start_timer(timer2)
 
         # Verify isolation
         assert process1.pid() in system1.timer_map

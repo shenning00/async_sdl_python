@@ -496,19 +496,19 @@ class TestSdlProcess:
         # Start timer
         process.start_timer(timer, 1000)
 
-        # Mock system.stopTimer to raise exception
-        original_stop = sdl_system.stopTimer
+        # Mock system.stop_timer to raise exception
+        original_stop = sdl_system.stop_timer
 
         def mock_stop_timer(t):
             raise RuntimeError("Simulated error")
 
-        sdl_system.stopTimer = mock_stop_timer  # type: ignore
+        sdl_system.stop_timer = mock_stop_timer  # type: ignore
 
         # Should handle exception gracefully
         process.stop_timer(timer)
 
         # Restore original
-        sdl_system.stopTimer = original_stop
+        sdl_system.stop_timer = original_stop
 
     def test_process_done_method(self, sdl_system) -> None:
         """Test _done() method calls FSM done."""

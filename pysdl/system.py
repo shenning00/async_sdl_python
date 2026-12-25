@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import warnings
 from time import time
 from typing import TYPE_CHECKING
 
@@ -225,7 +226,7 @@ class SdlSystem:
 
             return False
 
-    def startTimer(self, timer: SdlTimer | None) -> None:
+    def start_timer(self, timer: SdlTimer | None) -> None:
         """Start a timer in this system instance.
 
         Starts a timer for a process. If the timer is already running, it is
@@ -246,9 +247,9 @@ class SdlSystem:
             raise TimerError(str(timer), "Timer has no source PID")
 
         # Stop timer if already running to prevent duplicates
-        # Use try-except since stopTimer now raises on None
+        # Use try-except since stop_timer now raises on None
         try:
-            self.stopTimer(timer)
+            self.stop_timer(timer)
         except ValidationError:
             # Timer not running, that's fine
             pass
@@ -257,7 +258,7 @@ class SdlSystem:
             self.timer_map[pid] = []
         self.timer_map[pid].append(timer)
 
-    def stopTimer(self, timer: SdlTimer | None) -> bool:
+    def stop_timer(self, timer: SdlTimer | None) -> bool:
         """Stop a timer in this system instance.
 
         Removes only the specific timer from the timer map. If this was the last
@@ -288,6 +289,24 @@ class SdlSystem:
 
         active = self._remove_timer(self.timer_map, pid, timer)
         return active is not None or queued is not None
+
+    def startTimer(self, timer: SdlTimer | None) -> None:
+        """Deprecated alias for start_timer()."""
+        warnings.warn(
+            "startTimer() is deprecated, use start_timer()",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.start_timer(timer)
+
+    def stopTimer(self, timer: SdlTimer | None) -> bool:
+        """Deprecated alias for stop_timer()."""
+        warnings.warn(
+            "stopTimer() is deprecated, use stop_timer()",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.stop_timer(timer)
 
     @staticmethod
     def _remove_timer(
@@ -446,7 +465,7 @@ class SdlSystem:
 
         for pid, timer in expired:
             try:
-                if not self.stopTimer(timer):
+                if not self.stop_timer(timer):
                     SdlLogger.warning(f"Timer {timer} was already stopped")
             except Exception as e:
                 SdlLogger.warning(f"Error removing expired timer {timer}: {e}")

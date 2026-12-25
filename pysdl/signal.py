@@ -48,11 +48,11 @@ class SdlSignal:
         return class_id
 
     @classmethod
-    def create(cls: type[T], _data: Any | None = None) -> T:
+    def create(cls: type[T], data: Any | None = None) -> T:
         """Create a new signal instance.
 
         Args:
-            _data: Optional data payload for the signal.
+            data: Optional data payload for the signal.
 
         Returns:
             A new signal instance with the class ID assigned.
@@ -62,15 +62,15 @@ class SdlSignal:
             >>> print(signal.data)
             {'key': 'value'}
         """
-        signal = cls(_data)
+        signal = cls(data)
         signal._id = signal.id()
         return signal
 
-    def __init__(self, _data: Any | None = None) -> None:
+    def __init__(self, data: Any | None = None) -> None:
         """Initialize a signal instance.
 
         Args:
-            _data: Optional data payload for the signal.
+            data: Optional data payload for the signal.
 
         Note:
             Instance variables initialized here:
@@ -82,7 +82,7 @@ class SdlSignal:
         self._name: str = self.__class__.__name__
         self._src: str | None = None
         self._dst: str | None = None
-        self._data: Any | None = _data
+        self._data: Any | None = data
 
     @property
     def data(self) -> Any | None:

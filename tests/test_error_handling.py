@@ -299,13 +299,13 @@ class TestSystemErrorHandling:
     async def test_start_timer_none(self, sdl_system):
         """Test starting None timer raises ValidationError"""
         with pytest.raises(ValidationError):
-            sdl_system.startTimer(None)
+            sdl_system.start_timer(None)
 
     @pytest.mark.asyncio
     async def test_stop_timer_none(self, sdl_system):
         """Test stopping None timer raises ValidationError"""
         with pytest.raises(ValidationError):
-            sdl_system.stopTimer(None)
+            sdl_system.stop_timer(None)
 
 
 class TestProcessErrorHandling:

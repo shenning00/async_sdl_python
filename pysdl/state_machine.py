@@ -8,12 +8,49 @@ priority wildcard matching for flexible handler resolution.
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import Any, TypeVar
 
 from pysdl.exceptions import ValidationError
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, star
 from pysdl.system_signals import SdlStarSignal
+
+H = TypeVar("H", bound=Callable[..., Coroutine[Any, Any, None]])
+
+# Attribute holding the (state, signal) pairs added to a method by on()
+TRANSITIONS_ATTR = "_sdl_transitions"
+
+
+def on(state: SdlState, signal: type[SdlSignal]) -> Callable[[H], H]:
+    """Mark a process method as the handler for a signal in a state.
+
+    Can be stacked to handle several states or signals with one method. A
+    subclass that overrides the method keeps its transitions.
+
+    Args:
+        state: State in which the handler is active
+        signal: Signal class that triggers the handler
+
+    Returns:
+        A decorator that returns the method unchanged
+
+    Raises:
+        ValidationError: If state or signal is invalid
+
+    Example:
+        >>> class Player(SdlProcess):
+        ...     @on(start, SdlStartSignal)
+        ...     async def begin(self, signal): ...
+    """
+    # Reuse the state machine's own argument checks
+    SdlStateMachine().state(state).event(signal)
+
+    def decorate(method: H) -> H:
+        transitions = getattr(method, TRANSITIONS_ATTR, ())
+        setattr(method, TRANSITIONS_ATTR, (*transitions, (state, signal)))
+        return method
+
+    return decorate
 
 
 class SdlStateMachine:
@@ -127,6 +164,17 @@ class SdlStateMachine:
 
         self._handlers[self._state][self._event] = handle
         return self
+
+    def handles(self, event: type[SdlSignal]) -> bool:
+        """Check if any state has a handler for exactly this signal.
+
+        Args:
+            event: The signal class to look for
+
+        Returns:
+            True if a handler is registered in at least one state
+        """
+        return any(event.id() in events for events in self._handlers.values())
 
     def done(self) -> bool:
         """Complete state machine definition.

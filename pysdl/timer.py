@@ -35,18 +35,18 @@ class SdlTimer(SdlSignal):
     _cancelled: bool
 
     @classmethod
-    def create(cls: type[T], _data: Any | None = None) -> T:
-        signal = cls(_data)
+    def create(cls: type[T], data: Any | None = None) -> T:
+        signal = cls(data)
         signal._id = signal.id()
         return signal
 
-    def __init__(self, _data: Any | None = None) -> None:
+    def __init__(self, data: Any | None = None) -> None:
         super().__init__()
         self._appcorr = 0
         self._duration = 0
         self._expiry = 0
         self._cancelled = False
-        self.data = _data
+        self.data = data
 
     def __str__(self) -> str:
         base = super().__str__()

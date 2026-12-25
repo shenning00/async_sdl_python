@@ -100,7 +100,7 @@ class TestSdlSystem:
 
         timer = SdlTimer.create()
         timer.set_src(process.pid())
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         assert process.pid() in sdl_system.timer_map
 
@@ -166,7 +166,7 @@ class TestSdlSystem:
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
 
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         assert "Process(0.0)" in sdl_system.timer_map
         assert timer in sdl_system.timer_map["Process(0.0)"]
@@ -176,7 +176,7 @@ class TestSdlSystem:
         from pysdl.exceptions import ValidationError
 
         with pytest.raises(ValidationError):
-            sdl_system.startTimer(None)
+            sdl_system.start_timer(None)
 
     def test_system_start_timer_multiple_for_same_process(self, sdl_system) -> None:
         """Test starting multiple timers for same process."""
@@ -193,8 +193,8 @@ class TestSdlSystem:
         timer2 = Timer2.create()
         timer2.set_src("Process(0.0)")
 
-        sdl_system.startTimer(timer1)
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer1)
+        sdl_system.start_timer(timer2)
 
         assert len(sdl_system.timer_map["Process(0.0)"]) == 2
 
@@ -203,8 +203,8 @@ class TestSdlSystem:
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
 
-        sdl_system.startTimer(timer)
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
+        sdl_system.start_timer(timer)
 
         # Should only have one instance
         assert len(sdl_system.timer_map["Process(0.0)"]) == 1
@@ -213,9 +213,9 @@ class TestSdlSystem:
         """Test stopping a timer."""
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
-        result = sdl_system.stopTimer(timer)
+        result = sdl_system.stop_timer(timer)
 
         assert result is True
         assert "Process(0.0)" not in sdl_system.timer_map
@@ -225,14 +225,14 @@ class TestSdlSystem:
         from pysdl.exceptions import ValidationError
 
         with pytest.raises(ValidationError):
-            sdl_system.stopTimer(None)
+            sdl_system.stop_timer(None)
 
     def test_system_stop_timer_not_found(self, sdl_system) -> None:
         """Test stopping non-existent timer."""
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
 
-        result = sdl_system.stopTimer(timer)
+        result = sdl_system.stop_timer(timer)
         assert result is False
 
     def test_system_stop_timer_preserves_other_timers(self, sdl_system) -> None:
@@ -250,10 +250,10 @@ class TestSdlSystem:
         timer2 = Timer2.create()
         timer2.set_src("Process(0.0)")
 
-        sdl_system.startTimer(timer1)
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer1)
+        sdl_system.start_timer(timer2)
 
-        sdl_system.stopTimer(timer1)
+        sdl_system.stop_timer(timer1)
 
         assert "Process(0.0)" in sdl_system.timer_map
         assert timer2 in sdl_system.timer_map["Process(0.0)"]
@@ -263,9 +263,9 @@ class TestSdlSystem:
         """Test that stopping last timer removes PID from timer_map."""
         timer = SdlTimer.create()
         timer.set_src("Process(0.0)")
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
-        sdl_system.stopTimer(timer)
+        sdl_system.stop_timer(timer)
 
         assert "Process(0.0)" not in sdl_system.timer_map
 
@@ -289,7 +289,7 @@ class TestSdlSystem:
         timer.set_dst(process.pid())
         timer.start(1000)  # 1 second
 
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         # Expire timer by advancing time past duration
         await sdl_system.expire(2000)
@@ -320,8 +320,8 @@ class TestSdlSystem:
         timer2.set_dst(process.pid())
         timer2.start(5000)
 
-        sdl_system.startTimer(timer1)
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer1)
+        sdl_system.start_timer(timer2)
 
         # Advance to 2 seconds - only timer1 should expire
         await sdl_system.expire(2000)
@@ -340,7 +340,7 @@ class TestSdlSystem:
         timer.set_dst(process.pid())
         timer.start(1000)
 
-        sdl_system.startTimer(timer)
+        sdl_system.start_timer(timer)
 
         # Clear queue first
         queue = sdl_system._get_queue()
@@ -397,8 +397,8 @@ class TestSdlSystem:
         timer2 = SdlTimer.create()
         timer2.set_src("Process2(0.0)")
 
-        sdl_system.startTimer(timer1)
-        sdl_system.startTimer(timer2)
+        sdl_system.start_timer(timer1)
+        sdl_system.start_timer(timer2)
 
         assert len(sdl_system.timer_map) == 2
         assert timer1 in sdl_system.timer_map["Process1(0.0)"]
