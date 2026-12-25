@@ -11,7 +11,7 @@ import asyncio
 import inspect
 import sys
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from heapq import heapify, heappop, heappush
 from time import monotonic, time
 from typing import TYPE_CHECKING
@@ -546,9 +546,21 @@ class SdlSystem:
         signal_handler = process._lookup_transition(signal)
         if signal_handler is None:
             SdlLogger.signal("SdlSig-NA", signal, process)
-            return
+        else:
+            SdlLogger.signal("SdlSig", signal, process)
+            await self._call_handler(process, signal, signal_handler)
 
-        SdlLogger.signal("SdlSig", signal, process)
+        # A signal that has started to wait does not change any condition
+        if process._waiting_count and not signal._waiting and not process._terminated:
+            process._release_waiting()
+
+    async def _call_handler(
+        self,
+        process: SdlProcess,
+        signal: SdlSignal,
+        signal_handler: Callable[[SdlSignal], Awaitable[None]],
+    ) -> None:
+        """Run a signal handler, and report any error it raises."""
         try:
             await signal_handler(signal)
         except Exception as e:

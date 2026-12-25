@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timedelta
+from functools import partial
 from time import monotonic
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -18,7 +19,7 @@ from pysdl.id_generator import SdlIdGenerator
 from pysdl.logger import SdlLogger
 from pysdl.signal import SdlSignal
 from pysdl.state import SdlState, start
-from pysdl.state_machine import TRANSITIONS_ATTR, SdlStateMachine
+from pysdl.state_machine import TRANSITIONS_ATTR, SdlStateMachine, SdlTransition
 from pysdl.system import SdlSystem
 from pysdl.system_signals import (
     SdlStartSignal,
@@ -56,13 +57,16 @@ class SdlProcess:
     _instance_count: int = 0
 
     # The class's @on transitions, once they have been collected
-    _transitions: tuple[tuple[SdlState, type[SdlSignal], str], ...] | None = None
+    _transitions: tuple[SdlTransition, ...] | None = None
 
     # True once the process is unregistered from its system
     _terminated: bool = False
 
     # The innermost block that the process was created in
     _block: SdlBlock | None = None
+
+    # How many of the saved signals are waiting for a condition to hold
+    _waiting_count: int = 0
 
     @classmethod
     async def create(
@@ -119,7 +123,7 @@ class SdlProcess:
             - _pid: Process ID string
             - _FSM: State machine for this process
             - _state: Current state
-            - _save_signals: Saved signals for state transitions
+            - _save_signals: Saved signals, and those waiting for a condition
             - _config_data: Configuration data
             - _works: Background work that has not finished
         """
@@ -198,8 +202,8 @@ class SdlProcess:
     async def next_state(self, state: SdlState) -> None:
         """Transition to a new state.
 
-        Saved signals are handled next, in the order they were saved, before any
-        signal that is still waiting.
+        Saved signals, and those waiting for a condition, are handled next in the
+        order they arrived, before any signal that is still queued.
 
         Args:
             state: The new state to transition to
@@ -219,6 +223,9 @@ class SdlProcess:
             SdlLogger.state(self, self._state, state)
             self._state = state
             saved, self._save_signals = self._save_signals, []
+            for signal in saved:
+                signal._waiting = False
+            self._waiting_count = 0
             self._system._requeue(self, saved)
 
     async def spawn(self, process_type: type[T], config_data: Any | None = None) -> T:
@@ -460,11 +467,16 @@ class SdlProcess:
         _state: SdlState,
         _signal: type[SdlSignal],
         _handler: Callable[..., Coroutine[Any, Any, None]],
+        *,
+        when: Callable[[Any], object] | None = None,
     ) -> SdlProcess:
         """Add a (state, signal, handler) transition to the state machine.
 
+        The condition, if any, works as in @on, but is only called with the signal.
+
         Raises:
-            ValidationError: If the handler is not an async function
+            ValidationError: If the handler is not an async function, or the
+                condition is not valid
         """
         # Wrappers and lambdas may still return a coroutine, so allow those
         target = inspect.unwrap(_handler) if callable(_handler) else _handler
@@ -478,7 +490,7 @@ class SdlProcess:
                 f"Handler {target.__qualname__} must be defined with 'async def'",
             )
 
-        self._FSM.state(_state).event(_signal).handler(_handler)
+        self._FSM.state(_state).event(_signal).handler(_handler, when=when)
         return self
 
     def _done(self) -> None:
@@ -486,35 +498,60 @@ class SdlProcess:
         self._FSM.done()
 
     @classmethod
-    def _decorated_transitions(
-        cls,
-    ) -> tuple[tuple[SdlState, type[SdlSignal], str], ...]:
-        """Collect @on transitions, parent classes first so subclasses win.
+    def _decorated_transitions(cls) -> tuple[SdlTransition, ...]:
+        """Collect @on transitions, in the order to try them for a state and signal.
+
+        Those of a subclass come before those it inherits, and within a class those
+        with a condition come first. Anything after one without a condition could
+        never be used, so it is left out. A method that a subclass declares again for
+        the same state and signal loses the condition it had.
 
         They are collected once per class, when its first process is created.
         """
         # Look only at this class: inherited transitions belong to the parent.
-        found: tuple[tuple[SdlState, type[SdlSignal], str], ...] | None
-        found = cls.__dict__.get("_transitions")
-        if found is None:
-            found = tuple(
-                (state, signal, name)
-                for klass in reversed(cls.__mro__)
-                for name, attr in vars(klass).items()
-                for state, signal in getattr(attr, TRANSITIONS_ATTR, ())
-            )
-            cls._transitions = found
-        return found
+        collected: tuple[SdlTransition, ...] | None
+        collected = cls.__dict__.get("_transitions")
+        if collected is None:
+            found: dict[tuple[SdlState, int], list[SdlTransition]] = {}
+            for klass in cls.__mro__:
+                own: dict[tuple[SdlState, int], list[SdlTransition]] = {}
+                for name, attr in vars(klass).items():
+                    for state, signal, when, to in getattr(attr, TRANSITIONS_ATTR, ()):
+                        transition = SdlTransition(state, signal, when, to, name)
+                        own.setdefault((state, signal.id()), []).append(transition)
+                for key, transitions in own.items():
+                    cls._add_inherited(found.setdefault(key, []), transitions)
+            collected = tuple(t for chosen in found.values() for t in chosen)
+            cls._transitions = collected
+        return collected
+
+    @staticmethod
+    def _add_inherited(
+        chosen: list[SdlTransition], inherited: list[SdlTransition]
+    ) -> None:
+        """Add a class's transitions for a state and signal to those of subclasses."""
+        if chosen and chosen[-1].when is None:
+            return
+        names = {t.name for t in chosen}
+        inherited = [t for t in inherited if t.name not in names]
+        chosen += [t for t in inherited if t.when is not None]
+        chosen += [t for t in inherited if t.when is None][-1:]
 
     def _register_decorated_handlers(self) -> None:
-        for state, signal, name in self._decorated_transitions():
-            self._event(state, signal, getattr(self, name))
+        for state, signal, when, _, name in self._decorated_transitions():
+            self._event(
+                state,
+                signal,
+                getattr(self, name),
+                when=None if when is None else partial(when, self),
+            )
 
     def _init_state_machine(self) -> None:
         """Define transitions with _event().
 
         Not needed if all handlers are declared with @on. Transitions added here
-        replace @on transitions for the same state and signal.
+        replace @on transitions for the same state and signal, except those that have
+        a condition.
         """
         if not self._decorated_transitions():
             raise NotImplementedError(
@@ -558,7 +595,12 @@ class SdlProcess:
         ):
             return self._default_work_failed
 
-        found = self._FSM.find(self.current_state(), signal.id())
+        try:
+            found = self._FSM.find(self.current_state(), signal.id(), signal)
+        except Exception as e:
+            return self._fail_with(e)
+        if found is None and self._FSM._has_condition(self._state, signal.id()):
+            return self._wait_for_condition
         if found is None and isinstance(signal, SdlWorkFailedSignal):
             return self._default_work_failed
 
@@ -590,6 +632,15 @@ class SdlProcess:
     async def _default_stop(self, _: SdlSignal) -> None:
         self.terminate()
 
+    @staticmethod
+    def _fail_with(error: Exception) -> Callable[..., Coroutine[Any, Any, None]]:
+        """Make a handler that raises an error, to report it like any other."""
+
+        async def fail(_: SdlSignal) -> None:
+            raise error
+
+        return fail
+
     async def _default_work_failed(self, signal: SdlSignal) -> None:
         """Report the error as if a handler had raised it."""
         assert isinstance(signal, SdlWorkFailedSignal)
@@ -610,6 +661,43 @@ class SdlProcess:
 
         signal._receiver = self
         await self._system._enqueue(signal)
+
+    async def _wait_for_condition(self, signal: SdlSignal) -> None:
+        """Keep a signal until a condition of one of its handlers holds."""
+        SdlLogger.debug(
+            f"Signal {signal.name()} waits for a condition "
+            f"in state {self.current_state()} for process {self.pid()}"
+        )
+        signal._waiting = True
+        self._waiting_count += 1
+        await self.save_signal(signal)
+
+    def _release_waiting(self) -> None:
+        """Queue the first waiting signal that no longer has to wait.
+
+        Called after each signal that the process handles, so the next one follows
+        when this one has been handled. That keeps them in order.
+        """
+        if any(s._waiting and s._cancelled for s in self._save_signals):
+            self._save_signals = [
+                s for s in self._save_signals if not (s._waiting and s._cancelled)
+            ]
+            self._waiting_count = sum(s._waiting for s in self._save_signals)
+
+        for index, signal in enumerate(self._save_signals):
+            if signal._waiting and not self._must_wait(signal):
+                del self._save_signals[index]
+                signal._waiting = False
+                self._waiting_count -= 1
+                self._system._requeue(self, [signal])
+                return
+
+    def _must_wait(self, signal: SdlSignal) -> bool:
+        try:
+            found = self._FSM.find(self._state, signal.id(), signal)
+        except Exception:
+            return False  # It is reported when the signal is handled
+        return found is None and self._FSM._has_condition(self._state, signal.id())
 
     async def save_signal(self, signal: SdlSignal) -> None:
         """Keep a signal until the next change of state, and handle it then.

@@ -10,6 +10,7 @@ from __future__ import annotations
 # Core components
 from .block import SdlBlock
 from .children_manager import SdlChildrenManager
+from .diagram import state_diagram
 
 # Exceptions
 from .exceptions import (
@@ -61,6 +62,8 @@ __all__ = [
     "run",
     # Handler decorator
     "on",
+    # Diagrams
+    "state_diagram",
     # Logging categories
     "LogCategory",
     # State constants

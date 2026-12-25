@@ -25,6 +25,10 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - `SdlStoppedSignal`, sent to a parent that handles it when one of its children stops
 - `SdlProcess.start_work()`, which runs something slow in the background and sends the
   result as a signal, and `stop_work()`
+- `@on(state, signal, when=...)`, which runs a handler only if a condition holds. If no
+  handler applies, the signal waits until one does
+- `state_diagram(process_type)`, which describes a process class as a Mermaid diagram, and
+  `@on(state, signal, to=...)` to declare the states a handler leads to
 - `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
 - `SdlProcess.output()` accepts a process as well as a PID
 - `SdlProcess.system`, the system a process belongs to
