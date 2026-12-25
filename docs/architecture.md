@@ -452,10 +452,9 @@ Concurrency occurs at:
 
 To avoid blocking:
 
-- Use `await asyncio.sleep(0)` to yield control
-- All I/O operations should be async
-- Handlers should complete quickly (no long computations)
-- Heavy work should be delegated to separate processes
+- Handlers should complete quickly. The system runs one handler at a time, so while one is running or awaiting, no other process handles signals and no timers are delivered
+- Run anything slow with [`start_work()`](api_reference.md#start_workwork-awaitable-reply-typesdlsignal---sdlwork), which sends the result as a signal. This applies to async I/O too
+- Moving slow work to another SDL process does not help, because its handlers have the same effect
 
 ## Design Decisions
 

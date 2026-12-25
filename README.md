@@ -117,6 +117,7 @@ Processes are independent actors that:
 - Can create child processes
 - Can own everything created inside them, as an `SdlBlock`
 - Can start and stop timers
+- Can run slow work in the background and get the result as a signal
 
 ### Signals (Messages)
 
@@ -165,6 +166,7 @@ async_sdl_python/
 │   ├── state.py            # State representation
 │   ├── state_machine.py    # FSM implementation
 │   ├── timer.py            # Timer implementation
+│   ├── work.py             # Background work
 │   ├── logger.py           # Event logging
 │   ├── children_manager.py # Child process management
 │   ├── id_generator.py     # Unique ID generation

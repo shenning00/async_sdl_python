@@ -37,8 +37,10 @@ from .system_signals import (
     SdlStoppedSignal,
     SdlStoppingSignal,
     SdlStopSignal,
+    SdlWorkFailedSignal,
 )
 from .timer import SdlTimer
+from .work import SdlWork
 
 __all__ = [
     # Core components
@@ -54,6 +56,7 @@ __all__ = [
     "SdlStateMachine",
     "SdlSystem",
     "SdlTimer",
+    "SdlWork",
     # Run a program
     "run",
     # Handler decorator
@@ -71,6 +74,7 @@ __all__ = [
     "SdlStopSignal",
     "SdlStoppedSignal",
     "SdlStoppingSignal",
+    "SdlWorkFailedSignal",
     # Exceptions
     "QueueError",
     "SdlError",

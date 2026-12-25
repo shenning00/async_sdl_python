@@ -102,6 +102,7 @@ class SdlBlock(SdlProcess):
             super()._child_stopped(child)
 
     def _unregistered(self) -> None:
+        super()._unregistered()
         self._terminate_members()
 
     def _terminate_members(self) -> None:

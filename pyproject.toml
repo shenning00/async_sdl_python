@@ -172,6 +172,9 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 "pysdl/process.py" = [
     "SLF001",  # Private member access (needed for _id and _register)
 ]
+"pysdl/work.py" = [
+    "SLF001",  # Private member access (sends signals for a process)
+]
 "pysdl/system.py" = [
     "SLF001",  # Private member access (drives processes and timers)
 ]

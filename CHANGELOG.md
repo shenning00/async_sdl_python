@@ -23,6 +23,8 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - `SdlBlock`, a process that owns everything created inside it. When it stops, they all
   stop too
 - `SdlStoppedSignal`, sent to a parent that handles it when one of its children stops
+- `SdlProcess.start_work()`, which runs something slow in the background and sends the
+  result as a signal, and `stop_work()`
 - `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
 - `SdlProcess.output()` accepts a process as well as a PID
 - `SdlProcess.system`, the system a process belongs to

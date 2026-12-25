@@ -502,6 +502,71 @@ self.stop_timer(self.timeout_timer)
 
 ---
 
+#### `start_work(work: Awaitable, reply: Type[SdlSignal]) -> SdlWork`
+
+Run something slow in the background, and get the result as a signal.
+
+A handler that awaits something slow keeps every process in the system waiting, even with `await`. `start_work()` returns at once, and all processes go on handling signals.
+
+**Parameters:**
+- `work`: What to run, usually a coroutine. For a function that blocks or computes for long, use `asyncio.to_thread(function, *args)`
+- `reply`: Signal class that brings the result, as its `data`
+
+**Returns:**
+- The started work, for `stop_work()`
+
+**Raises:**
+- `ValidationError`: If `work` cannot be awaited, or `reply` is not a signal class
+
+**Example:**
+```python
+class Loaded(SdlSignal):
+    pass
+
+class Viewer(SdlProcess):
+    loading = SdlState()
+    showing = SdlState()
+
+    @on(start, Open)
+    async def open(self, signal):
+        self.start_work(asyncio.to_thread(signal.data.read_text), Loaded)
+        await self.next_state(self.loading)
+
+    @on(loading, Loaded)
+    async def loaded(self, signal):
+        self.text = signal.data
+        await self.next_state(self.showing)
+
+    @on(loading, SdlWorkFailedSignal)
+    async def failed(self, signal):
+        print(f"Could not open the file: {signal.error}")
+        await self.next_state(start)
+```
+
+**Behavior:**
+- If the work raises, the process gets [`SdlWorkFailedSignal`](#sdlworkfailedsignal) instead of the reply
+- When the process stops, its work is cancelled. The same goes for everything inside a block that stops
+- A thread cannot be interrupted. If the work is stopped, the function runs to its end and its result is dropped. The program does not exit until then
+- A long computation in a thread still slows the others down, because Python threads take turns. For heavy computing, use `loop.run_in_executor()` with a `ProcessPoolExecutor` as the work
+- Handlers run while the work is in progress. Give the work what it needs as arguments, and change the process in the handler for the reply
+
+---
+
+#### `stop_work(work: SdlWork) -> None`
+
+Cancel background work. Its signal will not arrive, even if the work has finished and the signal is queued or saved. Does nothing if the signal has been handled.
+
+**Example:**
+```python
+@on(star, SearchText)
+async def search(self, signal):
+    if self.lookup:
+        self.stop_work(self.lookup)            # no results for the old text
+    self.lookup = self.start_work(find(signal.data), Results)
+```
+
+---
+
 #### `async stop() -> None`
 
 Initiate process shutdown.
@@ -527,6 +592,7 @@ Immediately stop and unregister the process.
 **Side Effects:**
 - Unregisters process from system
 - Stops all timers. Starting another has no effect except a warning
+- Cancels all background work, in the same way
 - Removes its names from the registry
 - Sends `SdlStoppedSignal` to its parent, if the parent handles that
 - Logs stop event
@@ -1151,6 +1217,19 @@ class Window(SdlProcess):
         if self.dialog and signal.src() == self.dialog.pid():
             self.dialog = None                 # do not send it anything more
 ```
+
+---
+
+### SdlWorkFailedSignal
+
+**Module**: `pysdl.system_signals`
+
+Sent to a process when work it started with `start_work()` raises an exception.
+
+- `signal.error`: The exception
+- `signal.reply`: The signal class that would have brought the result
+
+If the process does not handle it, the error is treated like one raised by a signal handler: it is logged, and passed to the system's `on_error` hook. A catch-all `SdlStarSignal` handler only gets it if some state handles it by name.
 
 ---
 

@@ -5,7 +5,7 @@ process.py
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timedelta
 from time import monotonic
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -24,8 +24,10 @@ from pysdl.system_signals import (
     SdlStartSignal,
     SdlStoppedSignal,
     SdlStoppingSignal,
+    SdlWorkFailedSignal,
 )
 from pysdl.timer import SdlTimer
+from pysdl.work import SdlWork, discard
 
 if TYPE_CHECKING:
     from pysdl.block import SdlBlock
@@ -119,6 +121,7 @@ class SdlProcess:
             - _state: Current state
             - _save_signals: Saved signals for state transitions
             - _config_data: Configuration data
+            - _works: Background work that has not finished
         """
         if system is None:
             raise ValidationError("system", "SdlProcess requires a system instance")
@@ -139,6 +142,7 @@ class SdlProcess:
         self._state: SdlState = start
         self._save_signals: list[SdlSignal] = []
         self._config_data: Any | None = config_data
+        self._works: set[SdlWork] = set()
 
     def __str__(self) -> str:
         return self._pid
@@ -359,6 +363,65 @@ class SdlProcess:
         except Exception as e:
             SdlLogger.warning(f"Error stopping timer {timer}: {e}")
 
+    def start_work(self, work: Awaitable[Any], reply: type[SdlSignal]) -> SdlWork:
+        """Run something slow in the background, and get the result as a signal.
+
+        A handler that awaits something slow keeps every process waiting. This
+        returns at once instead, and all processes go on handling signals. When the
+        work is done, this process gets a reply signal with the result as its data.
+        If the work raises, it gets SdlWorkFailedSignal.
+
+        The work is cancelled when the process stops. If the process has been
+        terminated already, this does nothing except log a warning.
+
+        Args:
+            work: What to run, usually a coroutine. For a function that blocks or
+                computes for long, use asyncio.to_thread(function, *args). The
+                thread cannot be interrupted, but its result is dropped if the work
+                is stopped
+            reply: Signal class to send the result with
+
+        Returns:
+            The started work, which can be passed to stop_work()
+
+        Raises:
+            ValidationError: If work cannot be awaited or reply is not a signal class
+
+        Example:
+            >>> self.start_work(asyncio.to_thread(path.read_text), Loaded)
+        """
+        if not inspect.isawaitable(work):
+            raise ValidationError("work", "work must be awaitable, such as a coroutine")
+        is_signal = isinstance(reply, type) and issubclass(reply, SdlSignal)
+        if not is_signal:
+            discard(work)
+            raise ValidationError("reply", "reply must be a subclass of SdlSignal")
+
+        started = SdlWork(self, reply)
+        if self._terminated:
+            discard(work)
+            SdlLogger.warning(f"Work not started: {self} has terminated")
+            return started
+        self._works.add(started)
+        started._start(work)
+        return started
+
+    def stop_work(self, work: SdlWork) -> None:
+        """Cancel background work. Its signal will not arrive.
+
+        That holds even if the work has finished and its signal is queued, or saved
+        with save_signal(). Does nothing if the signal has been handled.
+
+        Args:
+            work: The work to stop, as returned by start_work()
+
+        Raises:
+            ValidationError: If work is invalid
+        """
+        if not isinstance(work, SdlWork):
+            raise ValidationError("work", "work must be an instance of SdlWork")
+        work._stop()
+
     async def stop(self) -> None:
         """Ask the process to stop by sending it SdlStoppingSignal.
 
@@ -470,7 +533,8 @@ class SdlProcess:
         4. Double star (any state, any signal)
 
         SdlStoppingSignal must be handled by name. If no state does, the process is
-        stopped rather than leaving the signal to a star signal handler.
+        stopped rather than leaving the signal to a star signal handler. In the same
+        way, an SdlWorkFailedSignal that is not handled is reported as an error.
 
         Args:
             signal: The signal to find a handler for
@@ -489,7 +553,14 @@ class SdlProcess:
         ):
             return self._default_stop
 
+        if isinstance(signal, SdlWorkFailedSignal) and not self._FSM.handles(
+            SdlWorkFailedSignal
+        ):
+            return self._default_work_failed
+
         found = self._FSM.find(self.current_state(), signal.id())
+        if found is None and isinstance(signal, SdlWorkFailedSignal):
+            return self._default_work_failed
 
         # Every process gets a start signal, but not all of them need it
         if found is None and not isinstance(signal, SdlStartSignal):
@@ -513,9 +584,16 @@ class SdlProcess:
 
     def _unregistered(self) -> None:
         """Called by the system when the process has been unregistered."""
+        for work in list(self._works):
+            work._stop()
 
     async def _default_stop(self, _: SdlSignal) -> None:
         self.terminate()
+
+    async def _default_work_failed(self, signal: SdlSignal) -> None:
+        """Report the error as if a handler had raised it."""
+        assert isinstance(signal, SdlWorkFailedSignal)
+        raise signal.error
 
     # methods for sdl system to invoke
     async def _input(self, signal: SdlSignal) -> None:

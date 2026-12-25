@@ -188,8 +188,8 @@ class SdlSystem:
     def unregister(self, process: SdlProcess | None) -> bool:
         """Unregister a process from this system instance.
 
-        Removes the process from proc_map, stops all its timers, and removes its
-        names from the registry. If it is a block, everything in it is terminated.
+        Removes the process from proc_map, stops all its timers and background work,
+        and removes its names from the registry. If it is a block, everything in it is terminated.
         Signals that are still queued for it are dropped when their turn comes,
         without an error signal to the sender. Its parent gets SdlStoppedSignal, if
         it handles that.
@@ -526,9 +526,9 @@ class SdlSystem:
         Raises:
             ValidationError: If signal validation fails
         """
+        if signal._cancelled:
+            return
         if isinstance(signal, SdlTimer):
-            if signal._cancelled:
-                return
             # Being handled now, so it can no longer be cancelled
             self._forget_expiry(signal)
 
