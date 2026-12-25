@@ -422,46 +422,6 @@ class TestSdlProcess:
             process.start_timer(timer, delay=-1)
 
     @pytest.mark.asyncio
-    async def test_process_start_timer_abs(self, sdl_system) -> None:
-        """Test starting a timer with absolute time."""
-        process = await self.TestProcess.create(None, system=sdl_system)
-        timer = SdlTimer.create()
-
-        # Use a valid absolute time (current time in seconds + 1)
-        from time import time
-
-        abs_time = int(time()) + 1
-
-        process.start_timer_abs(timer, abs_time)
-
-        assert process.pid() in sdl_system.timer_map
-        assert timer in sdl_system.timer_map[process.pid()]
-
-    @pytest.mark.asyncio
-    async def test_process_start_timer_abs_rejects_non_timer(self, sdl_system) -> None:
-        """Test that start_timer_abs rejects non-timer objects."""
-        process = await self.TestProcess.create(None, system=sdl_system)
-
-        with pytest.raises(
-            ValidationError, match="timer must be an instance of SdlTimer"
-        ):
-            process.start_timer_abs("not a timer", 1000)  # type: ignore
-
-    @pytest.mark.asyncio
-    async def test_process_start_timer_abs_invalid_time(self, sdl_system) -> None:
-        """Test that start_timer_abs raises TimerError for invalid time."""
-        from pysdl.exceptions import TimerError
-
-        process = await self.TestProcess.create(None, system=sdl_system)
-        timer = SdlTimer.create()
-
-        with pytest.raises(TimerError, match="Timer absolute time must be positive"):
-            process.start_timer_abs(timer, 0)
-
-        with pytest.raises(TimerError, match="Timer absolute time must be positive"):
-            process.start_timer_abs(timer, -1)
-
-    @pytest.mark.asyncio
     async def test_process_stop_timer_not_active(self, sdl_system, caplog) -> None:
         """Test stopping a timer that was never started."""
         process = await self.TestProcess.create(None, system=sdl_system)

@@ -98,18 +98,11 @@ class TestStartTimer:
         await system._expire(due)
         assert system.timer_map == {}
 
-    async def test_milliseconds_still_work(self, system: SdlSystem) -> None:
-        worker = await Worker.create(None, system=system)
-        with (
-            patch("pysdl.process.time", return_value=NOW),
-            pytest.warns(DeprecationWarning, match="delay=seconds"),
-        ):
+    async def test_milliseconds_are_rejected(self, system: SdlSystem) -> None:
+        """A 1.0 call must fail, not be taken as seconds."""
+        worker: Any = await Worker.create(None, system=system)
+        with pytest.raises(TypeError, match="positional"):
             worker.start_timer(Tick.create(), 1500)
-        due = int(NOW * 1000) + 1500
-
-        await system._expire(due - 1)
-        assert worker.pid() in system.timer_map
-        await system._expire(due)
         assert system.timer_map == {}
 
     @pytest.mark.parametrize(
@@ -117,7 +110,6 @@ class TestStartTimer:
         [
             {},
             {"delay": 1, "at": datetime.now(timezone.utc)},
-            {"msec": 1, "delay": 1},
             {"delay": -0.1},
             {"delay": timedelta(seconds=-1)},
         ],
@@ -127,14 +119,6 @@ class TestStartTimer:
         with pytest.raises(TimerError):
             worker.start_timer(Tick.create(), **arguments)
         assert system.timer_map == {}
-
-
-class TestTerminate:
-    async def test_stop_process_is_deprecated(self, system: SdlSystem) -> None:
-        worker = await Worker.create(None, system=system)
-        with pytest.warns(DeprecationWarning, match="terminate"):
-            worker.stop_process()
-        assert system.proc_map == {}
 
 
 class TestHandlerErrors:
@@ -187,6 +171,13 @@ def test_removed_exceptions() -> None:
     for name in ("InvalidStateError", "ProcessNotFoundError", "StateTransitionError"):
         assert name not in pysdl.__all__
         assert not hasattr(sys.modules["pysdl.exceptions"], name)
+
+
+def test_removed_methods() -> None:
+    for name in ("start_timer_abs", "stop_process"):
+        assert not hasattr(SdlProcess, name)
+    for name in ("startTimer", "stopTimer"):
+        assert not hasattr(SdlSystem, name)
 
 
 def test_all_is_importable() -> None:

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import copy
 import inspect
-import warnings
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
 from time import time
@@ -260,7 +259,6 @@ class SdlProcess:
     def start_timer(
         self,
         timer: TimerT | type[TimerT],
-        msec: int | None = None,
         *,
         delay: float | timedelta | None = None,
         at: datetime | None = None,
@@ -271,7 +269,6 @@ class SdlProcess:
 
         Args:
             timer: The timer to start, or a timer class to create one from
-            msec: Deprecated. Milliseconds from now; use delay instead
             delay: Time from now, in seconds or as a timedelta
             at: Time at which the timer should expire. A datetime without a
                 timezone is in local time. The timer expires at once if it is past
@@ -286,52 +283,22 @@ class SdlProcess:
         if isinstance(timer, type) and issubclass(timer, SdlTimer):
             timer = timer.create()
         self._check_timer(timer)
-        if sum(value is not None for value in (msec, delay, at)) != 1:
+        if (delay is None) == (at is None):
             raise TimerError(str(timer), "Give exactly one of delay and at")
 
         if at is not None:
             self._start_timer_at(timer, at.timestamp() * 1000)
             return timer
 
-        if msec is not None:
-            warnings.warn(
-                "start_timer(timer, msec) is deprecated, use delay=seconds",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            delay_msec: float = msec
-        elif isinstance(delay, timedelta):
-            delay_msec = delay.total_seconds() * 1000
-        else:
-            delay_msec = (delay or 0) * 1000
-
+        if isinstance(delay, timedelta):
+            delay = delay.total_seconds()
+        delay_msec = (delay or 0) * 1000
         if delay_msec < 0:
             raise TimerError(
                 str(timer), f"Timer duration cannot be negative: {delay_msec}ms"
             )
         self._start_timer_at(timer, time() * 1000 + delay_msec)
         return timer
-
-    def start_timer_abs(self, timer: SdlTimer, sec: int) -> None:
-        """Deprecated. Use start_timer(timer, at=datetime) instead.
-
-        Args:
-            timer: The timer to start
-            sec: Absolute time in seconds since the epoch when timer should expire
-
-        Raises:
-            ValidationError: If timer is invalid
-            TimerError: If sec is invalid
-        """
-        warnings.warn(
-            "start_timer_abs() is deprecated, use start_timer(timer, at=datetime)",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self._check_timer(timer)
-        if sec <= 0:
-            raise TimerError(str(timer), f"Timer absolute time must be positive: {sec}")
-        self._start_timer_at(timer, sec * 1000)
 
     @staticmethod
     def _check_timer(timer: SdlTimer) -> None:
@@ -380,15 +347,6 @@ class SdlProcess:
         """
         SdlLogger.event("Stopped", self, self.pid(), self.pid())
         self._system.unregister(self)
-
-    def stop_process(self) -> None:
-        """Deprecated alias for terminate()."""
-        warnings.warn(
-            "stop_process() is deprecated, use terminate()",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.terminate()
 
     # methods for derived classes to invoke
     async def _register(self) -> None:

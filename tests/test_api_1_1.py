@@ -208,13 +208,3 @@ class TestConveniences:
     def test_exports(self, name: str) -> None:
         assert name in pysdl.__all__
         assert hasattr(pysdl, name)
-
-    def test_camel_case_timer_methods_are_deprecated(self, system: SdlSystem) -> None:
-        timer = Tick.create()
-        timer.set_src("P(1.1)")
-        with pytest.warns(DeprecationWarning, match="start_timer"):
-            system.startTimer(timer)
-        assert system.timer_map == {"P(1.1)": [timer]}
-        with pytest.warns(DeprecationWarning, match="stop_timer"):
-            assert system.stopTimer(timer) is True
-        assert system.timer_map == {}

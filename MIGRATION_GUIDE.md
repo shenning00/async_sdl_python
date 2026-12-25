@@ -54,6 +54,20 @@ self._system.registry.add("database", self.pid())
 
 `get()` returns `None` for an unknown name instead of raising `KeyError`.
 
+### Timers
+
+Delays are now in **seconds**, and must be passed by keyword.
+
+| 1.0 | 2.0 |
+|---|---|
+| `self.start_timer(timer, 1500)` | `self.start_timer(timer, delay=1.5)` |
+| `self.start_timer_abs(timer, seconds)` | `self.start_timer(timer, at=datetime.fromtimestamp(seconds))` |
+| `system.startTimer()`, `system.stopTimer()` | `system.start_timer()`, `system.stop_timer()` |
+
+### Stopping a process
+
+`stop_process()` is now `terminate()`. If you override `stop_process()`, rename your method too: PySDL no longer calls it, and there is no error to warn you.
+
 ### Removed names
 
 | Removed | Use instead |
@@ -73,22 +87,9 @@ self._system.registry.add("database", self.pid())
 - **States with the same name are equal.**
 - **Signals and timers take `data`, not `_data`,** as a keyword argument.
 
-## Deprecated
-
-These still work, with a `DeprecationWarning`:
-
-| Deprecated | Use instead |
-|---|---|
-| `start_timer(timer, 1500)` | `start_timer(timer, delay=1.5)`. Note the change to **seconds** |
-| `start_timer_abs(timer, seconds)` | `start_timer(timer, at=datetime)` |
-| `process.stop_process()` | `process.terminate()` |
-| `system.startTimer()`, `system.stopTimer()` | `system.start_timer()`, `system.stop_timer()` |
-
-If you override `stop_process()`, override `terminate()` instead.
-
 ## Shorter ways
 
-These are optional. The longer forms are not deprecated.
+These are optional. The longer forms still work.
 
 | Longer | Shorter |
 |---|---|

@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
-import warnings
 from collections.abc import Callable
 from time import time
 from typing import TYPE_CHECKING
@@ -306,24 +305,6 @@ class SdlSystem:
 
         active = self._remove_timer(self.timer_map, pid, timer)
         return active is not None or queued is not None
-
-    def startTimer(self, timer: SdlTimer | None) -> None:
-        """Deprecated alias for start_timer()."""
-        warnings.warn(
-            "startTimer() is deprecated, use start_timer()",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.start_timer(timer)
-
-    def stopTimer(self, timer: SdlTimer | None) -> bool:
-        """Deprecated alias for stop_timer()."""
-        warnings.warn(
-            "stopTimer() is deprecated, use stop_timer()",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.stop_timer(timer)
 
     @staticmethod
     def _remove_timer(

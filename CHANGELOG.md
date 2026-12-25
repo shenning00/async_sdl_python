@@ -24,18 +24,13 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - `SdlProcess.output()` accepts a process as well as a PID
 - `star`, `wait`, `on`, and `LogCategory` can be imported from `pysdl`
 
-### Deprecated
-- `start_timer(timer, msec)` and `start_timer_abs()`; use `delay=` and `at=`
-- `SdlProcess.stop_process()`; use `terminate()`
-- `SdlSystem.startTimer()` and `stopTimer()`; use `start_timer()` and `stop_timer()`
-
 ### Fixed
 - `create(data=...)` works as documented for signals and timers. The parameter was
   named `_data`
 - Sending one signal object to several processes no longer misroutes it
 - Signal, timer, and process subclasses no longer share their parent's ID
 - Saved signals are replayed once, with their original sender
-- `start_timer_abs()` now waits until the given time instead of firing immediately
+- Timers with an absolute time wait until that time instead of firing immediately
 - Stopping or restarting a timer cancels an expiry that is queued but not handled
 - Singleton processes are now per system and can be recreated after being stopped
 - Signals without a source are no longer dropped when debug logging is enabled
@@ -43,6 +38,9 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - States with the same name are now equal
 
 ### Removed
+- `start_timer(timer, msec)` and `start_timer_abs()`; use `delay=` and `at=`
+- `SdlProcess.stop_process()`; use `terminate()`
+- `SdlSystem.startTimer()` and `stopTimer()`; use `start_timer()` and `stop_timer()`
 - `InvalidStateError`, `ProcessNotFoundError`, and `StateTransitionError`, which were
   never raised
 - Internal methods from the public API: `SdlProcess.input()`, `lookup_transition()`, and

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from time import time
 from typing import Any
 
@@ -158,8 +159,7 @@ class TestTimers:
     async def test_absolute_timer_waits_until_due(self, system: SdlSystem) -> None:
         process = await recorder(system)
         due = int(time()) + 3600
-        with pytest.warns(DeprecationWarning, match="at=datetime"):
-            process.start_timer_abs(Tick.create(), due)
+        process.start_timer(Tick, at=datetime.fromtimestamp(due, timezone.utc))
 
         await system._expire(due * 1000 - 1)
         await drain(system)

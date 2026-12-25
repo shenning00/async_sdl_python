@@ -473,8 +473,6 @@ class MyProcess(SdlProcess):
         self.start_timer(self.TimeoutTimer, at=tomorrow)
 ```
 
-**Deprecated:** `start_timer(timer, msec)` with milliseconds, and `start_timer_abs(timer, sec)`.
-
 ---
 
 #### `stop_timer(timer: SdlTimer) -> None`

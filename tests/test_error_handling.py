@@ -313,17 +313,6 @@ class TestProcessErrorHandling:
         assert "negative" in str(exc_info.value).lower()
 
     @pytest.mark.asyncio
-    async def test_start_timer_abs_invalid(self, sdl_system):
-        """Test starting timer with invalid absolute time raises TimerError"""
-        process = await ErrorTestProcess.create(None, system=sdl_system)
-        timer = SdlTimer.create()
-        with pytest.raises(TimerError):
-            process.start_timer_abs(timer, 0)
-
-        with pytest.raises(TimerError):
-            process.start_timer_abs(timer, -100)
-
-    @pytest.mark.asyncio
     async def test_stop_timer_none(self, sdl_system):
         """Test stopping None timer raises ValidationError"""
         process = await ErrorTestProcess.create(None, system=sdl_system)
