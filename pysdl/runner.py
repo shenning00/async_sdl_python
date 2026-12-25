@@ -7,6 +7,7 @@ from typing import Any
 
 from pysdl.process import SdlProcess
 from pysdl.system import ErrorHook, SdlSystem
+from pysdl.trace import TraceHook
 
 
 def run(
@@ -14,6 +15,7 @@ def run(
     config_data: Any | None = None,
     *,
     on_error: ErrorHook | None = None,
+    on_trace: TraceHook | None = None,
 ) -> None:
     """Create a system with one root process, and run it until it is stopped.
 
@@ -27,13 +29,14 @@ def run(
         process_type: Class of the root process
         config_data: Optional configuration data for the root process
         on_error: Called when a signal handler raises, as in SdlSystem
+        on_trace: Called each time something happens, as in SdlSystem
 
     Raises:
         RuntimeError: If called while an asyncio event loop is running
     """
 
     async def main() -> None:
-        system = SdlSystem(on_error=on_error)
+        system = SdlSystem(on_error=on_error, on_trace=on_trace)
         await process_type.create(None, config_data, system=system)
         await system.run()
 
