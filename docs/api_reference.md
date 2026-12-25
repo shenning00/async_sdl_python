@@ -545,6 +545,7 @@ Mark an async method as the handler for a signal in a state.
 - Stack it to handle several states or signals with one method
 - A subclass that overrides the method keeps its transitions
 - `_init_state_machine()` is not needed when every handler uses `@on`
+- Transitions are collected when the first process of a class is created. `@on` methods added to the class later are ignored
 
 **Raises:**
 - `ValidationError`: If `state` is not an `SdlState` or `signal` is not an `SdlSignal` subclass

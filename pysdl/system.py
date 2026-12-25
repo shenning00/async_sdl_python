@@ -8,7 +8,6 @@ scheduling, and the main event loop.
 from __future__ import annotations
 
 import asyncio
-import copy
 import inspect
 import sys
 from collections import deque
@@ -608,7 +607,7 @@ class SdlSystem:
 
                 # Check for timer expiries
                 try:
-                    if self._timers:
+                    if self._is_timer_due():
                         await self._expire(
                             round(monotonic() * 1000), round(time() * 1000)
                         )
@@ -679,6 +678,14 @@ class SdlSystem:
         if loop is not None:
             loop.call_soon_threadsafe(self._wake)
 
+    def _is_timer_due(self) -> bool:
+        """Check if _expire() has anything to do, including for stopped timers."""
+        monotonic_heap, wall_heap = self._heaps[False], self._heaps[True]
+        return bool(
+            (monotonic_heap and monotonic_heap[0][0] <= round(monotonic() * 1000))
+            or (wall_heap and wall_heap[0][0] <= round(time() * 1000))
+        )
+
     async def _expire(self, msec: int, wall_msec: int | None = None) -> None:
         """Process timer expirations for this system instance.
 
@@ -732,7 +739,7 @@ class SdlSystem:
             try:
                 # Queue a copy, so that cancelling this expiry does not affect
                 # the caller's timer if it is started again
-                fired = copy.copy(timer)
+                fired = timer._copy()
                 fired._cancelled = False
                 if await self.output(fired):
                     self._track_expiry(self.proc_map[pid], fired)

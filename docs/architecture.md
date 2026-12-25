@@ -410,7 +410,8 @@ async def run():
             await handler(signal)
 
         # 3. Deliver expired timers, if the earliest one is due
-        await expire(current_time_ms())
+        if is_timer_due(current_time_ms()):
+            await expire(current_time_ms())
 
         # 4. Check for system stop
         if _stop:

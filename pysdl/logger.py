@@ -227,9 +227,10 @@ class SdlLogger:
         if not cls._configured:
             cls._configure_from_environment()
 
-        return cls._enabled_categories.get(
+        # The level goes first because it is cheaper to check, and usually disabled
+        return cls._logger.isEnabledFor(level) and cls._enabled_categories.get(
             category, False
-        ) and cls._logger.isEnabledFor(level)
+        )
 
     @classmethod
     def get_configuration(cls) -> dict[str, Any]:

@@ -3,7 +3,23 @@
 This module tests the registry that each system uses to look up processes by name.
 """
 
-from pysdl import SdlRegistry, SdlSystem
+from pysdl import (
+    SdlProcess,
+    SdlRegistry,
+    SdlSignal,
+    SdlStartSignal,
+    SdlSystem,
+    on,
+    start,
+)
+
+
+class Service(SdlProcess):
+    """Process to register names for."""
+
+    @on(start, SdlStartSignal)
+    async def begin(self, _: SdlSignal) -> None:
+        pass
 
 
 class TestSdlRegistry:
@@ -78,3 +94,28 @@ class TestSdlRegistry:
         assert registry.remove("key") is True
         assert registry.get("key") is None
         assert registry.remove("key") is False
+
+    async def test_stopping_a_process_removes_only_its_names(self) -> None:
+        """Test names by PID and by process, including names that were replaced."""
+        system = SdlSystem()
+        first = await Service.create(None, system=system)
+        second = await Service.create(None, system=system)
+        registry = system.registry
+        registry.add("by_pid", first.pid())
+        registry.add("by_process", first)
+        registry.add("replaced", first.pid())
+        registry.add("replaced", second.pid())
+        registry.add("removed", first)
+        assert registry.remove("removed")
+        registry.add("other", second)
+
+        first.terminate()
+
+        assert registry.get("by_pid") is None
+        assert registry.get("by_process") is None
+        assert registry.get("replaced") == second.pid()
+        assert registry.get("other") is second
+
+        second.terminate()
+        assert registry._registry == {}
+        assert registry._names == {}

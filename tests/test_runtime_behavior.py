@@ -229,6 +229,9 @@ class TestMainLoop:
         error: Exception,
         logged: str,
     ) -> None:
+        def messages(process: Worker) -> list[SdlSignal]:
+            return [s for s in process.received if isinstance(s, Message)]
+
         original = getattr(system, method)
         failures = [error]
 
@@ -237,19 +240,19 @@ class TestMainLoop:
                 raise failures.pop()
             return await original(*args)
 
-        worker.start_timer(Tick, delay=60)  # timers are only checked if there are any
+        worker.start_timer(Tick, delay=0)  # _expire() is only called if one is due
         await worker.output(Message.create(1), worker)
         await worker.output(Message.create(2), worker)
         with patch.object(system, method, fail_once):
-            await run_until(system, lambda: worker.received)
+            await run_until(system, lambda: messages(worker))
 
-        assert worker.received[-1].data in (1, 2)
+        assert messages(worker)[-1].data in (1, 2)
         assert logged in caplog.text
 
     async def test_keyboard_interrupt_stops(
         self, system: SdlSystem, worker: Worker, caplog: pytest.LogCaptureFixture
     ) -> None:
-        worker.start_timer(Tick, delay=60)  # timers are only checked if there are any
+        worker.start_timer(Tick, delay=0)  # _expire() is only called if one is due
         await system._enqueue(Message.create())
         with patch.object(system, "_expire", side_effect=KeyboardInterrupt):
             assert await system.run() is True
