@@ -49,6 +49,10 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - `SdlSystem.ready_list`, which was never read and grew with every signal
 
 ### Changed
+- Messages are handled faster, and running timers no longer slow them down
+- An idle system sleeps until there is work instead of checking every 10 ms, so timers
+  expire closer to their time
+- `SdlSystem.timer_map` is a read-only copy. Use `start_timer()` and `stop_timer()`
 - Importing PySDL no longer configures Python logging. Call `SdlLogger.configure()` to
   see output below WARNING
 - `SdlLogger.configure(level=...)` takes precedence over `SDL_LOG_LEVEL`

@@ -64,6 +64,8 @@ Delays are now in **seconds**, and must be passed by keyword.
 | `self.start_timer_abs(timer, seconds)` | `self.start_timer(timer, at=datetime.fromtimestamp(seconds))` |
 | `system.startTimer()`, `system.stopTimer()` | `system.start_timer()`, `system.stop_timer()` |
 
+`system.timer_map` is now a read-only copy. Changing it has no effect on the running timers.
+
 ### Stopping a process
 
 `stop_process()` is now `terminate()`. If you override `stop_process()`, rename your method too: PySDL no longer calls it, and there is no error to warn you.

@@ -357,19 +357,20 @@ Timer Lifecycle:
 
 ### Timer Storage
 
-Timers are stored in `timer_map: Dict[str, List[SdlTimer]]`:
+Active timers can be inspected with `timer_map: Dict[str, List[SdlTimer]]`:
 
 - **Key**: Process PID
 - **Value**: List of active timers for that process
 - **Multiple timers**: Same process can have multiple concurrent timers
 - **Automatic cleanup**: Entry removed when timer list becomes empty
+- **Read-only**: `timer_map` is a copy. Internally, timers are stored by class and `appcorr`, so starting and stopping one takes the same time however many there are
 
 ### Timer Precision
 
 - **Resolution**: Milliseconds
 - **Accuracy**: Depends on event loop iteration frequency
 - **Drift**: Minimal for short timers, can accumulate for long-running systems
-- **Expiry check**: Performed every event loop iteration
+- **Expiry check**: Performed when the earliest timer is due
 
 ### Timer Operations
 
@@ -395,22 +396,17 @@ The `SdlSystem.run()` method implements the main event loop:
 ```python
 async def run():
     while True:
-        signal = None
-        # 1. Get next signal with timeout
-        try:
-            signal = await asyncio.wait_for(
-                get_next_signal(), timeout=0.01
-            )
-        except asyncio.TimeoutError:
-            pass  # No signal available
+        # 1. Sleep until there is a signal, a timer is due, or stop() is called
+        await wait_for_work()
 
-        if signal is not None:
+        if not queue.empty():
             # 2. Route and execute handler
+            signal = queue.get_nowait()
             process = lookup_proc_map(signal.dst())
             handler = process._lookup_transition(signal)
             await handler(signal)
 
-        # 3. Check timer expiries
+        # 3. Deliver expired timers, if the earliest one is due
         await expire(current_time_ms())
 
         # 4. Check for system stop
@@ -425,10 +421,15 @@ async def run():
 
 Each iteration consists of:
 
-1. **Signal Processing**: Dequeue and handle one signal
-2. **Timer Expiry**: Check and deliver expired timers
-3. **Stop Check**: Check for system shutdown
-4. **Yield**: Allow other asyncio tasks to run
+1. **Wait**: Sleep if there is nothing to do
+2. **Signal Processing**: Dequeue and handle one signal
+3. **Timer Expiry**: Deliver expired timers
+4. **Stop Check**: Check for system shutdown
+5. **Yield**: Allow other asyncio tasks to run
+
+An idle system wakes up at least once a second, so that it notices changes to the system clock.
+
+`stop()` can be called from any thread. Everything else must be called from the thread that runs the event loop.
 
 ### Concurrency Points
 
@@ -458,7 +459,7 @@ To avoid blocking:
 class SdlSystem:
     def __init__(self):
         self.proc_map: Dict[str, SdlProcess] = {}  # Instance variable
-        self.timer_map: Dict[str, List[SdlTimer]] = {}
+        self._queue = None                         # Created lazily
         # ...
 
     async def run(self):

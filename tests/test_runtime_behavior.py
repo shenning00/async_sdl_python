@@ -248,6 +248,7 @@ class TestMainLoop:
     async def test_keyboard_interrupt_stops(
         self, system: SdlSystem, caplog: pytest.LogCaptureFixture
     ) -> None:
+        await system._enqueue(Message.create())
         with patch.object(system, "_expire", side_effect=KeyboardInterrupt):
             assert await system.run() is True
         assert "Keyboard interrupt received" in caplog.text

@@ -427,13 +427,11 @@ class TestSdlSystemErrorPaths:
 
         Covers lines 429-432: Exception handling during timer expiration check.
         """
-        # Create a mock timer that fails on expire check
-        mock_timer = Mock(spec=SdlTimer)
-        mock_timer.src.return_value = "Process(0.0)"
-        mock_timer._expire.side_effect = RuntimeError("Timer corrupted")
-
-        # Add timer directly to timer_map
-        sdl_system.timer_map["Process(0.0)"] = [mock_timer]
+        timer = SdlTimer.create()
+        timer.set_src("Process(0.0)")
+        timer._start(100)
+        sdl_system.start_timer(timer)
+        timer._expire = Mock(side_effect=RuntimeError("Timer corrupted"))
 
         with patch("pysdl.system.SdlLogger.warning") as mock_warning:
             # Should not raise - exception is caught

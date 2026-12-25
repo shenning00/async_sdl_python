@@ -25,6 +25,7 @@ class SdlTimer(SdlSignal):
         _duration: Timer duration in milliseconds.
         _expiry: Expiry timestamp in milliseconds.
         _cancelled: True if stopped after expiring but before being handled.
+        _active_as: Process ID and key under which the timer was last started.
         data: Optional data payload carried by the timer signal.
     """
 
@@ -33,6 +34,7 @@ class SdlTimer(SdlSignal):
     _duration: int
     _expiry: int
     _cancelled: bool
+    _active_as: tuple[str, tuple[int, int]] | None
 
     @classmethod
     def create(cls: type[T], data: Any | None = None) -> T:
@@ -46,6 +48,7 @@ class SdlTimer(SdlSignal):
         self._duration = 0
         self._expiry = 0
         self._cancelled = False
+        self._active_as = None
         self.data = data
 
     def __str__(self) -> str:
