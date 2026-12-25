@@ -49,7 +49,6 @@ The central system class managing the event loop, process registry, and signal r
 class SdlSystem:
     proc_map: Dict[str, SdlProcess]       # Process registry
     timer_map: Dict[str, List[SdlTimer]]  # Active timers
-    ready_list: List[SdlProcess]          # Processes with pending signals
     _queue: asyncio.Queue[SdlSignal] | None  # Lazily initialized signal queue
     _stop: bool                            # Stop flag
 ```
@@ -108,7 +107,6 @@ Unregister a process and clean up its resources.
 **Side Effects:**
 - Removes process from `proc_map`
 - Removes all timers for the process from `timer_map`
-- Removes process from `ready_list`
 
 **Example:**
 ```python
@@ -152,7 +150,6 @@ Route a signal to its destination process.
 - `SignalDeliveryError`: If signal delivery to destination fails
 
 **Side Effects:**
-- Adds destination process to `ready_list`
 - Enqueues signal to process inbox
 
 **Example:**
@@ -222,7 +219,7 @@ system.stopTimer(timer)
 Run the main event loop.
 
 **Returns:**
-- `True` when stopped normally
+- `True` once `stop()` is called. The asyncio event loop keeps running, and `run()` can be called again.
 
 **Behavior:**
 - Processes signals from queue
@@ -235,7 +232,7 @@ Run the main event loop.
 async def main():
     system = SdlSystem()
     await MyProcess.create(None, None, system=system)
-    await system.run()  # Runs forever
+    await system.run()  # Runs until system.stop() is called
 
 asyncio.run(main())
 ```
@@ -248,7 +245,7 @@ Signal the system to stop.
 
 **Side Effects:**
 - Sets internal `_stop` flag
-- Event loop will stop on next iteration
+- `run()` returns on its next iteration; the asyncio event loop is not stopped
 
 **Example:**
 ```python
@@ -422,9 +419,8 @@ Send a signal to another process.
 - `True` if sent successfully, `False` otherwise
 
 **Side Effects:**
-- Sets signal source to `self.pid()`
-- Sets signal destination to `dst`
-- Routes signal through `SdlSystem`
+- Sends a shallow copy of the signal, with source `self.pid()` and destination `dst`
+- Leaves the original signal unchanged, so it can be sent to several processes
 
 **Raises:**
 - `ValidationError`: If signal is not an SdlSignal instance
@@ -474,7 +470,7 @@ Start a timer with absolute expiry time in seconds.
 
 **Parameters:**
 - `timer`: Timer instance
-- `sec`: Absolute time in seconds when timer should expire
+- `sec`: Absolute time in seconds since the epoch when timer should expire
 
 **Side Effects:**
 - Sets timer source/destination to `self.pid()`
@@ -509,6 +505,7 @@ Stop a running timer.
 
 **Side Effects:**
 - Removes timer from system timer map
+- Cancels the timer signal if the timer has expired but has not been handled yet
 
 **Raises:**
 - `ValidationError`: If timer is not an SdlTimer instance
@@ -603,7 +600,7 @@ def _init_state_machine(self):
 
 ## SdlSingletonProcess
 
-Base class for singleton processes (only one instance can exist).
+Base class for singleton processes (only one instance can exist in each system).
 
 ### Class Methods
 
@@ -620,8 +617,9 @@ Create or return existing singleton instance.
 - The singleton instance
 
 **Behavior:**
-- First call: Creates new instance
-- Subsequent calls: Returns existing instance
+- First call for a system: Creates new instance
+- Subsequent calls: Returns that system's existing instance
+- After the instance is stopped: Creates a new one
 
 **Example:**
 ```python

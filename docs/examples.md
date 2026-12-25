@@ -194,16 +194,14 @@ async def main():
     light = await TrafficLight.create(None, system=system)
 
     # Run for 30 seconds then stop
+    runner = asyncio.create_task(system.run())
     await asyncio.sleep(30)
     system.stop()
+    await runner
 
 
 if __name__ == "__main__":
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    loop.create_task(main())
-    loop.run_forever()
-    loop.close()
+    asyncio.run(main())
 ```
 
 ### What It Demonstrates
@@ -302,18 +300,16 @@ async def main():
 
     # Wait a moment then request brew
     await asyncio.sleep(1)
-    await coffee_maker.input(CoffeeMaker.BrewRequest.create())
+    request = CoffeeMaker.BrewRequest.create()
+    request.set_dst(coffee_maker.pid())
+    await system.output(request)
 
     # Run the system
     await system.run()
 
 
 if __name__ == "__main__":
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    loop.create_task(main())
-    loop.run_forever()
-    loop.close()
+    asyncio.run(main())
 ```
 
 ### What It Demonstrates
@@ -592,16 +588,14 @@ async def main():
     await ClientProcess.create(None, 3, system=system)
 
     # Run for a bit
+    runner = asyncio.create_task(system.run())
     await asyncio.sleep(2)
     system.stop()
+    await runner
 
 
 if __name__ == "__main__":
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    loop.create_task(main())
-    loop.run_forever()
-    loop.close()
+    asyncio.run(main())
 ```
 
 ### What It Demonstrates
@@ -763,16 +757,14 @@ async def main():
     await ClientProcess.create(None, {"server_pid": server.pid()}, system=system)
 
     # Run for 10 seconds
+    runner = asyncio.create_task(system.run())
     await asyncio.sleep(10)
     system.stop()
+    await runner
 
 
 if __name__ == "__main__":
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    loop.create_task(main())
-    loop.run_forever()
-    loop.close()
+    asyncio.run(main())
 ```
 
 ### What It Demonstrates

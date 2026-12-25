@@ -158,7 +158,7 @@ Process termination follows these steps:
 2. **Signal**: `SdlStoppingSignal` is sent to self
 3. **Handler**: State machine handles stopping signal
 4. **Cleanup**: Handler calls `self.stop_process()`
-5. **Unregister**: Process removed from `proc_map`, `timer_map`, and `ready_list`
+5. **Unregister**: Process removed from `proc_map` and its timers are stopped
 
 ## State Machine Pattern
 
@@ -415,7 +415,6 @@ async def run():
 
         # 4. Check for system stop
         if _stop:
-            loop.stop()
             return True
 
         # 5. Yield to other tasks
@@ -460,7 +459,6 @@ class SdlSystem:
     def __init__(self):
         self.proc_map: Dict[str, SdlProcess] = {}  # Instance variable
         self.timer_map: Dict[str, List[SdlTimer]] = {}
-        self.ready_list: List[SdlProcess] = []
         # ...
 
     async def run(self):

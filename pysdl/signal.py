@@ -40,9 +40,12 @@ class SdlSignal:
             The ID is assigned lazily on first access and cached for all
             instances of this signal class.
         """
-        if cls._id is None:
-            cls._id = SdlIdGenerator.next()
-        return cls._id
+        # Look only at this class: an inherited ID belongs to the parent.
+        class_id: int | None = cls.__dict__.get("_id")
+        if class_id is None:
+            class_id = SdlIdGenerator.next()
+            cls._id = class_id
+        return class_id
 
     @classmethod
     def create(cls: type[T], _data: Any | None = None) -> T:

@@ -176,8 +176,12 @@ class TestSdlProcess:
         result = await sender.output(test_signal, receiver.pid())
 
         assert result is True
-        assert test_signal.src() == sender.pid()
-        assert test_signal.dst() == receiver.pid()
+        sent = [
+            await sdl_system.get_next_signal()
+            for _ in range(sdl_system._get_queue().qsize())
+        ][-1]
+        assert sent.src() == sender.pid()
+        assert sent.dst() == receiver.pid()
 
     @pytest.mark.asyncio
     async def test_process_output_rejects_non_signal(self, sdl_system) -> None:
@@ -525,8 +529,6 @@ class TestSdlSingletonProcess:
     def reset_state(self) -> None:
         """Reset state before each test."""
         SdlIdGenerator._id = 0
-        # Clear singleton instances
-        SdlSingletonProcess._singleton_instance = None
 
     @pytest.fixture
     def sdl_system(self) -> SdlSystem:
@@ -586,9 +588,6 @@ class TestSdlSingletonProcess:
     @pytest.mark.asyncio
     async def test_singleton_create_without_system(self) -> None:
         """Test that singleton create() raises ValidationError when system is None."""
-        # Reset singleton instance
-        self.TestSingleton._singleton_instance = None
-
         with pytest.raises(
             ValidationError,
             match="Singleton process creation requires a system instance",

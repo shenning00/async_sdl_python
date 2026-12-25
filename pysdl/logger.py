@@ -324,7 +324,7 @@ class SdlLogger:
         # Lazy evaluation: only format if logging is enabled
         signame_num = f"{signal.name()}({signal.id()})"
         cls.debug(
-            f"|{sig_type:<10} |{signame_num:<42} |{process.current_state():<40} |{signal.dst():<40} |{signal.src():<40} |{signal.dumpdata()}"
+            f"|{sig_type:<10} |{signame_num:<42} |{process.current_state():<40} |{signal.dst() or 'None':<40} |{signal.src() or 'None':<40} |{signal.dumpdata()}"
         )
 
     @classmethod

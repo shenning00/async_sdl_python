@@ -4,6 +4,7 @@ process.py
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Coroutine
 from time import time
 from typing import Any, TypeVar
@@ -144,9 +145,12 @@ class SdlProcess:
 
     @classmethod
     def id(cls) -> int:
-        if cls._id is None:
-            cls._id = SdlIdGenerator.next()
-        return cls._id
+        # Look only at this class: an inherited ID belongs to the parent.
+        class_id: int | None = cls.__dict__.get("_id")
+        if class_id is None:
+            class_id = SdlIdGenerator.next()
+            cls._id = class_id
+        return class_id
 
     @classmethod
     def incr_instance(cls) -> int | None:
@@ -182,9 +186,11 @@ class SdlProcess:
         if state != self._state:
             SdlLogger.state(self, self._state, state)
             self._state = state
-            for signal in self._save_signals:
+            saved, self._save_signals = self._save_signals, []
+            for signal in saved:
                 try:
-                    await self.output(signal, signal.dst())  # type: ignore
+                    # Bypass self.output() to keep the original sender
+                    await self._system.output(signal)
                 except Exception as e:
                     SdlLogger.warning(
                         f"Failed to send saved signal {signal} in {self.pid()}: {e}"
@@ -192,6 +198,9 @@ class SdlProcess:
 
     async def output(self, signal: SdlSignal, dst: str) -> bool:
         """Send a signal to a destination process.
+
+        A shallow copy of the signal is sent, so the same signal object can be
+        sent to several destinations. The payload itself is not copied.
 
         Args:
             signal: The signal to send
@@ -209,9 +218,10 @@ class SdlProcess:
         if not dst or not isinstance(dst, str):
             raise ValidationError("dst", f"Invalid destination PID: {dst}")
 
-        signal.set_dst(dst)
-        signal.set_src(self.pid())
-        return await self._system.output(signal)
+        outgoing = copy.copy(signal)
+        outgoing.set_dst(dst)
+        outgoing.set_src(self.pid())
+        return await self._system.output(outgoing)
 
     def start_timer(self, timer: SdlTimer, msec: int) -> None:
         """Start a timer with relative time.
@@ -241,7 +251,7 @@ class SdlProcess:
 
         Args:
             timer: The timer to start
-            sec: Absolute time in seconds when timer should expire
+            sec: Absolute time in seconds since the epoch when timer should expire
 
         Raises:
             ValidationError: If timer is invalid
@@ -255,7 +265,7 @@ class SdlProcess:
 
         timer.set_dst(self.pid())
         timer.set_src(self.pid())
-        timer.start(sec)
+        timer.start(int(round(sec * 1000)))
         self._system.startTimer(timer)
 
     def stop_timer(self, timer: SdlTimer) -> None:
@@ -370,15 +380,9 @@ S = TypeVar("S", bound="SdlSingletonProcess")
 class SdlSingletonProcess(SdlProcess):
     """Singleton process base class.
 
-    Ensures only one instance of this process type exists in the system.
-    Subsequent calls to create() return the same instance.
-
-    Class Attributes:
-        _singleton_instance: The singleton instance of this process class.
+    Ensures only one instance of this process type exists in each system.
+    Subsequent calls to create() return the same instance until it is stopped.
     """
-
-    # Class variable for singleton instance (use single underscore for consistency)
-    _singleton_instance: SdlSingletonProcess | None = None
 
     @classmethod
     async def create(
@@ -395,19 +399,23 @@ class SdlSingletonProcess(SdlProcess):
             system: SdlSystem instance to register with (required)
 
         Returns:
-            The singleton process instance (created on first call, returned on subsequent calls)
+            The system's instance of this class, created if none is registered
 
         Raises:
             ValidationError: If system is None
         """
-        if cls._singleton_instance is None:
-            if system is None:
-                raise ValidationError(
-                    "system", "Singleton process creation requires a system instance"
-                )
-            cls._singleton_instance = cls(parent_pid, config_data, system=system)
-            await cls._singleton_instance._register()
-        return cls._singleton_instance  # type: ignore
+        if system is None:
+            raise ValidationError(
+                "system", "Singleton process creation requires a system instance"
+            )
+
+        existing = system.lookup_proc_map(cls.single_pid())
+        if isinstance(existing, cls):
+            return existing
+
+        process = cls(parent_pid, config_data, system=system)
+        await process._register()
+        return process
 
     def _init_state_machine(self) -> None:
         raise NotImplementedError(

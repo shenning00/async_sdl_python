@@ -48,7 +48,6 @@ class TestSdlSystem:
         """Test system initial state."""
         assert len(sdl_system.proc_map) == 0
         assert len(sdl_system.timer_map) == 0
-        assert len(sdl_system.ready_list) == 0
         assert sdl_system._stop is False
 
     def test_system_register_process(self, sdl_system) -> None:
@@ -109,17 +108,6 @@ class TestSdlSystem:
 
         assert process.pid() not in sdl_system.timer_map
 
-    def test_system_unregister_removes_from_ready_list(self, sdl_system) -> None:
-        """Test that unregistering removes process from ready list."""
-        process = self.TestProcess(None, system=sdl_system)
-        sdl_system.register(process)
-        sdl_system.ready_list.append(process)
-        sdl_system.ready_list.append(process)  # Add twice
-
-        sdl_system.unregister(process)
-
-        assert process not in sdl_system.ready_list
-
     @pytest.mark.asyncio
     async def test_system_enqueue_signal(self, sdl_system) -> None:
         """Test enqueueing a signal."""
@@ -153,7 +141,6 @@ class TestSdlSystem:
         result = await sdl_system.output(signal)
 
         assert result is True
-        assert process in sdl_system.ready_list
         assert not sdl_system._get_queue().empty()
 
     @pytest.mark.asyncio
@@ -401,7 +388,7 @@ class TestSdlSystem:
 
         await sdl_system.output(signal)
 
-        assert receiver in sdl_system.ready_list
+        assert await sdl_system.get_next_signal() is signal
 
     def test_system_timer_map_isolation(self, sdl_system) -> None:
         """Test that timer map isolates timers by PID."""
@@ -416,23 +403,3 @@ class TestSdlSystem:
         assert len(sdl_system.timer_map) == 2
         assert timer1 in sdl_system.timer_map["Process1(0.0)"]
         assert timer2 in sdl_system.timer_map["Process2(0.0)"]
-
-    @pytest.mark.asyncio
-    async def test_system_ready_list_accumulates(self, sdl_system) -> None:
-        """Test that ready list accumulates processes."""
-        p1 = self.TestProcess(None, system=sdl_system)
-        p2 = self.TestProcess(None, system=sdl_system)
-
-        sdl_system.register(p1)
-        sdl_system.register(p2)
-
-        signal1 = SdlSignal.create()
-        signal1.set_dst(p1.pid())
-        await sdl_system.output(signal1)
-
-        signal2 = SdlSignal.create()
-        signal2.set_dst(p2.pid())
-        await sdl_system.output(signal2)
-
-        assert p1 in sdl_system.ready_list
-        assert p2 in sdl_system.ready_list
