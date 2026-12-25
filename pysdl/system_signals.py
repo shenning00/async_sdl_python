@@ -7,6 +7,7 @@ at specific lifecycle points.
 System Signals:
     SdlStartSignal: Sent to a process immediately after registration
     SdlStoppingSignal: Sent when a process initiates graceful shutdown
+    SdlStoppedSignal: Sent to a parent that handles it when a child has stopped
     SdlStopSignal: Reserved for immediate stop (currently unused)
     SdlStarSignal: Wildcard signal for catch-all handlers (currently unused)
     SdlProcessNotExistSignal: Sent when a signal is sent to a non-existent process
@@ -82,6 +83,26 @@ class SdlStoppingSignal(SdlSignal):
         ...     if hasattr(self, 'connection'):
         ...         self.connection.close()
         ...     self.terminate()
+    """
+
+    def __str__(self) -> str:
+        base = super().__str__()
+        return f"[{base}]"
+
+
+class SdlStoppedSignal(SdlSignal):
+    """Signal sent to a parent when one of its children has stopped.
+
+    src() is the PID of the child. It is sent however the child stopped, after
+    everything the child sent before that.
+
+    Only a parent that handles this signal by name in at least one state gets it. A
+    catch-all SdlStarSignal handler does not count.
+
+    Example:
+        >>> @on(star, SdlStoppedSignal)
+        ... async def child_stopped(self, signal):
+        ...     self.windows.pop(signal.src(), None)
     """
 
     def __str__(self) -> str:

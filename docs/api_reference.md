@@ -528,6 +528,7 @@ Immediately stop and unregister the process.
 - Unregisters process from system
 - Stops all timers. Starting another has no effect except a warning
 - Removes its names from the registry
+- Sends `SdlStoppedSignal` to its parent, if the parent handles that
 - Logs stop event
 
 **Example:**
@@ -1121,6 +1122,34 @@ def _init_state_machine(self):
 async def stopping_handler(self, signal):
     # Clean up resources
     self.terminate()
+```
+
+---
+
+### SdlStoppedSignal
+
+**Module**: `pysdl.system_signals`
+
+Sent to the parent of a process or block that has stopped. `signal.src()` is the PID of the one that stopped.
+
+- It is sent for `stop()` and `terminate()` alike, and arrives after everything the child sent before it stopped
+- Only a parent that handles it by name in at least one state gets it. A catch-all `SdlStarSignal` handler does not count
+- Only the parent gets it. A process outside a block hears about the block it created, not about what was inside
+- A block that is being stopped with `stop()` does not get it for the contents it asked to stop. It gets its own `SdlStoppingSignal` when they are all gone
+
+**Example:**
+```python
+class Window(SdlProcess):
+    dialog = None
+
+    @on(start, Open)
+    async def open(self, signal):
+        self.dialog = await self.spawn(Dialog)
+
+    @on(star, SdlStoppedSignal)
+    async def child_stopped(self, signal):
+        if self.dialog and signal.src() == self.dialog.pid():
+            self.dialog = None                 # do not send it anything more
 ```
 
 ---

@@ -22,6 +22,7 @@ from pysdl.state_machine import TRANSITIONS_ATTR, SdlStateMachine
 from pysdl.system import SdlSystem
 from pysdl.system_signals import (
     SdlStartSignal,
+    SdlStoppedSignal,
     SdlStoppingSignal,
 )
 from pysdl.timer import SdlTimer
@@ -502,6 +503,13 @@ class SdlProcess:
     def _enclosing_block(self) -> SdlBlock | None:
         """The block that owns what this process creates."""
         return self._block
+
+    def _child_stopped(self, child: SdlProcess) -> None:
+        """Called by the system when a child has been unregistered."""
+        if self._block is not None and self._block._terminated:
+            return  # This process is about to be terminated too
+        if self._FSM.handles(SdlStoppedSignal):
+            self._system._post(self, SdlStoppedSignal.create(), src=child)
 
     def _unregistered(self) -> None:
         """Called by the system when the process has been unregistered."""

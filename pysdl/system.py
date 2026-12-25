@@ -191,7 +191,8 @@ class SdlSystem:
         Removes the process from proc_map, stops all its timers, and removes its
         names from the registry. If it is a block, everything in it is terminated.
         Signals that are still queued for it are dropped when their turn comes,
-        without an error signal to the sender.
+        without an error signal to the sender. Its parent gets SdlStoppedSignal, if
+        it handles that.
 
         Args:
             process: The process to unregister
@@ -215,7 +216,8 @@ class SdlSystem:
             return False
 
         # remove from proc_map
-        if pid in self.proc_map:
+        was_registered = pid in self.proc_map
+        if was_registered:
             del self.proc_map[pid]
             SdlLogger.event("Unregistered", process, pid, pid)
         else:
@@ -234,6 +236,9 @@ class SdlSystem:
             for timer in expiries:
                 timer._cancelled = True
 
+        parent = self.proc_map.get(process.get_parent() or "")
+        if was_registered and parent is not None:
+            parent._child_stopped(process)
         if process._block is not None:
             process._block._remove_member(process)
         process._unregistered()
@@ -260,10 +265,18 @@ class SdlSystem:
             SdlLogger.warning(f"Failed to enqueue signal {signal}: {e}")
             raise QueueError(f"Failed to enqueue signal: {e}") from e
 
-    def _post(self, process: SdlProcess, signal: SdlSignal) -> None:
-        """Queue a signal from a process to itself, without having to await."""
+    def _post(
+        self, process: SdlProcess, signal: SdlSignal, src: SdlProcess | None = None
+    ) -> None:
+        """Queue a signal without having to await.
+
+        Args:
+            process: The process to send it to
+            signal: The signal, which is not copied
+            src: The sender. The same as process if left out
+        """
         signal.set_dst(process.pid())
-        signal.set_src(process.pid())
+        signal.set_src((src or process).pid())
         signal._receiver = process
         self._get_queue().put_nowait(signal)
         self._wake()

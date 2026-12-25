@@ -34,6 +34,7 @@ from .system_signals import (
     SdlProcessNotExistSignal,
     SdlStarSignal,
     SdlStartSignal,
+    SdlStoppedSignal,
     SdlStoppingSignal,
     SdlStopSignal,
 )
@@ -68,6 +69,7 @@ __all__ = [
     "SdlStarSignal",
     "SdlStartSignal",
     "SdlStopSignal",
+    "SdlStoppedSignal",
     "SdlStoppingSignal",
     # Exceptions
     "QueueError",

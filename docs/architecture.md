@@ -159,6 +159,7 @@ Process termination follows these steps:
 3. **Handler**: State machine handles stopping signal
 4. **Cleanup**: Handler calls `self.terminate()`
 5. **Unregister**: Process removed from `proc_map` and its timers are stopped
+6. **Notice**: Its parent gets `SdlStoppedSignal`, if it has a handler for that
 
 Children of an ordinary process keep running. If the process is an `SdlBlock`, its contents are asked to stop before step 3, and anything still inside is terminated in step 5.
 

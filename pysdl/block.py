@@ -31,7 +31,8 @@ class SdlBlock(SdlProcess):
 
     terminate() stops the block and its contents immediately. stop() first asks the
     contents to stop, so that they can clean up. The block keeps handling signals
-    until they are gone, and only then gets its own SdlStoppingSignal.
+    until they are gone, and only then gets its own SdlStoppingSignal. It gets no
+    SdlStoppedSignal for children that it asked to stop.
 
     Class Attributes:
         stop_timeout: Seconds that stop() gives the contents to stop, before it
@@ -93,6 +94,12 @@ class SdlBlock(SdlProcess):
                 # Goes behind anything the members sent before they stopped. If
                 # others were created meanwhile, they are asked when it arrives
                 self._system._post(self, SdlStoppingSignal.create())
+
+    def _child_stopped(self, child: SdlProcess) -> None:
+        # While stopping, the block gets one signal when all members are gone. A
+        # handler that replaces stopped children would keep it from ever ending
+        if child.pid() not in self._asked:
+            super()._child_stopped(child)
 
     def _unregistered(self) -> None:
         self._terminate_members()
