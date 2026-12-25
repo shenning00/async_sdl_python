@@ -164,11 +164,12 @@ def __init__(self, parent_pid, peer_pid=None, *, system):
     super().__init__(parent_pid, system=system)
     self.peer_pid = peer_pid
 
-# Pattern 3: Process with multiple custom parameters
-def __init__(self, parent_pid, server_pid, request_id=None, *, system):
-    super().__init__(parent_pid, system=system)
-    self.server_pid = server_pid
-    self.request_id = request_id
+# Pattern 3: Process with multiple custom parameters. create() passes on only one
+# value besides the parent, so put them in a dictionary
+def __init__(self, parent_pid, config_data=None, *, system):
+    super().__init__(parent_pid, config_data, system=system)
+    self.server_pid = config_data["server_pid"]
+    self.request_id = config_data.get("request_id")
 ```
 
 ---
@@ -199,20 +200,20 @@ async def start_handler(self, signal):
     await self.next_state(self.state_waiting)  # Correct state
 ```
 
-#### 2. Timer instance mismatch when stopping
+#### 2. Another timer replaced it
+
+Timers of one class with the same `appcorr` count as the same timer, even if they are different instances. Starting or stopping one affects the other.
 
 ```python
 # PROBLEM
-self.timer = MyTimer.create()
-self.start_timer(self.timer, delay=5)
-# Later...
-self.stop_timer(MyTimer.create())  # BUG: Different instance!
+self.start_timer(MyTimer.create(), delay=5)
+self.start_timer(MyTimer.create(), delay=60)  # BUG: Restarts the first one!
 
 # SOLUTION
-self.timer = MyTimer.create()
-self.start_timer(self.timer, delay=5)
-# Later...
-self.stop_timer(self.timer)  # Same instance
+first, second = MyTimer.create(), MyTimer.create()
+second.set_appcorr(1)  # The default is 0
+self.start_timer(first, delay=5)
+self.start_timer(second, delay=60)
 ```
 
 #### 3. Timer not registered in FSM
@@ -351,7 +352,7 @@ PySDL automatically logs process creation, state transitions, and signal deliver
 
 **Check logs for:**
 - `Created`: Process creation
-- `State`: State transitions
+- `SdlState`: State transitions
 - `SdlSig`: Signal delivery
 - `SdlSig-NA`: Signal not delivered (no handler)
 
@@ -489,18 +490,14 @@ async def create_temporary_process(self):
     await temp.stop()
 ```
 
-#### 2. Orphaned timers
+#### 2. Timers that are no longer needed
+
+A process's timers are removed when it stops. In a process that keeps running, stop the ones you no longer need:
 
 ```python
-# PROBLEM
-self.start_timer(MyTimer.create(), delay=5)
-# BUG: Process stops but timer remains in timer_map
-
-# SOLUTION
-# Timers automatically cleaned up when process unregisters
-# But explicitly stop if needed:
+self.my_timer = self.start_timer(MyTimer, delay=3600)
+# Later...
 self.stop_timer(self.my_timer)
-await self.stop()
 ```
 
 #### 3. Large signal queues
@@ -585,6 +582,8 @@ await asyncio.gather(system1.run(), system2.run())
 **A:** Create test processes with isolated system instances, send signals, verify state transitions.
 
 ```python
+import asyncio
+
 import pytest
 from pysdl import SdlSystem
 
@@ -599,6 +598,12 @@ async def test_my_process(sdl_system):
 
     # Send signal
     await process.output(MySignal.create(), process)
+
+    # Signals are only handled while the system runs
+    runner = asyncio.create_task(sdl_system.run())
+    await asyncio.sleep(0.1)
+    sdl_system.stop()
+    await runner
 
     # Verify state
     assert process.current_state().name() == "expected_state"
@@ -734,15 +739,9 @@ else:
 
 **Meaning:** Signal failed to be delivered to the destination process
 
-**Causes:**
-- Process doesn't exist
-- Queue error
-- System issue
+**Cause:** An internal error while adding the signal to the queue. Sending to a process that doesn't exist does not raise this; see the warning above
 
-**Solution:**
-- Verify destination PID is correct
-- Check process is running
-- Review logs for specific error details
+**Solution:** Review the logs and the exception's `__cause__` for details
 
 ---
 
@@ -763,14 +762,14 @@ async def start_handler(self, signal):
 
 ---
 
-### TimerError: "Timer {timer} was not active"
+### Warning: "Timer {timer} was not active"
 
 **Meaning:** Attempted to stop a timer that isn't running
 
 **Causes:**
 - Timer already expired
 - Timer was never started
-- Wrong timer instance used
+- The timer passed has a different class or `appcorr`
 
 **Solution:**
 ```python
@@ -778,8 +777,8 @@ async def start_handler(self, signal):
 self.my_timer = MyTimer.create()
 self.start_timer(self.my_timer, delay=5)
 
-# Stop using same instance
-self.stop_timer(self.my_timer)  # Must be same instance!
+# Stop it
+self.stop_timer(self.my_timer)
 ```
 
 ---
@@ -789,14 +788,12 @@ self.stop_timer(self.my_timer)  # Must be same instance!
 **Meaning:** Signal Not Acknowledged - signal delivered but no handler found
 
 **This is a log message (not an exception) that appears when:**
-- Signal sent to non-existent process
-- Process exists but has no handler for signal in current state
+- Process has no handler for signal in current state
 - Signal type not registered in FSM
 
 **Solution:**
-1. Check destination PID exists
-2. Verify process is in correct state for the signal
-3. Verify handler is registered in `_init_state_machine()`
+1. Verify process is in correct state for the signal
+2. Verify handler is registered in `_init_state_machine()`
 
 ```python
 # Debugging SdlSig-NA issues

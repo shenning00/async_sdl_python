@@ -110,7 +110,7 @@ Register a process with the system.
 - `process`: Process instance to register
 
 **Returns:**
-- `True` if registered successfully, `False` if process is None or already registered
+- `True` if registered successfully, `False` if already registered
 
 **Raises:**
 - `ValidationError`: If process is None or has invalid PID
@@ -357,7 +357,7 @@ Get the process ID.
 
 **Example:**
 ```python
-process.pid()  # Returns: "MyProcess(1.0)"
+process.pid()  # Returns: "MyProcess(1.1)" for the first instance
 ```
 
 ---
@@ -683,11 +683,11 @@ Base class for all signals (messages).
 ### Constructor
 
 ```python
-def __init__(self, _data: Optional[Any] = None)
+def __init__(self, data: Optional[Any] = None)
 ```
 
 **Parameters:**
-- `_data`: Optional data payload
+- `data`: Optional data payload
 
 **Note:** Use `Signal.create()` instead of calling `__init__` directly.
 
@@ -769,7 +769,7 @@ Set the source PID.
 
 **Example:**
 ```python
-signal.set_src("MyProcess(1.0)")
+signal.set_src("MyProcess(1.2)")
 ```
 
 ---
@@ -1195,19 +1195,19 @@ SdlLogger.app(self, "Work item processed successfully")
 
 ---
 
-#### `event(event_type: str, process: SdlProcess, from_pid: str, to_pid: str) -> None`
+#### `event(event_type: str, process: SdlProcess, dst: str, src: str) -> None`
 
 Log a process event.
 
 **Parameters:**
 - `event_type`: Type of event
 - `process`: Process instance
-- `from_pid`: Source PID
-- `to_pid`: Destination PID
+- `dst`: Destination PID
+- `src`: Source PID
 
 **Example:**
 ```python
-SdlLogger.event("Created", process, parent_pid, process.pid())
+SdlLogger.event("Created", process, process.pid(), parent_pid)
 ```
 
 ---
@@ -1272,8 +1272,8 @@ def __init__(self)
 **Example:**
 ```python
 class ParentProcess(SdlProcess):
-    def __init__(self, parent_pid, config_data):
-        super().__init__(parent_pid, config_data)
+    def __init__(self, parent_pid, config_data=None, *, system):
+        super().__init__(parent_pid, config_data, system=system)
         self.children = SdlChildrenManager()
 ```
 
@@ -1381,7 +1381,7 @@ Find child by PID.
 
 **Example:**
 ```python
-child = self.children.get_by_pid("WorkerProcess(2.0)")
+child = self.children.get_by_pid("WorkerProcess(2.1)")
 ```
 
 ---
@@ -1515,7 +1515,7 @@ import asyncio
 from pysdl import (
     SdlProcess, SdlSignal, SdlState, SdlTimer,
     SdlSystem, SdlStartSignal, SdlStoppingSignal,
-    start, SdlLogger
+    star, start, SdlLogger
 )
 
 
@@ -1533,6 +1533,10 @@ class WorkResponse(SdlSignal):
 class WorkerProcess(SdlProcess):
     """Worker process that handles work requests."""
 
+    class WorkTimer(SdlTimer):
+        """Simulates the time that work takes."""
+        pass
+
     class TimeoutTimer(SdlTimer):
         """Timeout for work completion."""
         pass
@@ -1549,15 +1553,18 @@ class WorkerProcess(SdlProcess):
         """Handle work request."""
         SdlLogger.info(f"Worker {self.pid()} processing work")
 
-        # Start timeout timer
-        self.start_timer(self.TimeoutTimer.create(), delay=5)
+        self.requester = signal.src()
 
-        # Do work...
+        # Start the work, and a timeout in case it takes too long
+        self.start_timer(self.WorkTimer, delay=1)
+        self.timeout = self.start_timer(self.TimeoutTimer, delay=5)
         await self.next_state(self.state_working)
 
-        # Send response
-        response = WorkResponse.create()
-        await self.output(response, signal.src())
+    async def working_done(self, signal):
+        """Work is finished, send response."""
+        self.stop_timer(self.timeout)
+        await self.output(WorkResponse.create(), self.requester)
+        await self.next_state(self.state_idle)
 
     async def working_timeout(self, signal):
         """Handle timeout."""
@@ -1573,8 +1580,9 @@ class WorkerProcess(SdlProcess):
         """Define state machine."""
         self._event(start, SdlStartSignal, self.start_handler)
         self._event(self.state_idle, WorkRequest, self.idle_work_request)
+        self._event(self.state_working, self.WorkTimer, self.working_done)
         self._event(self.state_working, self.TimeoutTimer, self.working_timeout)
-        self._event(self.state_working, SdlStoppingSignal, self.stopping_handler)
+        self._event(star, SdlStoppingSignal, self.stopping_handler)
         self._done()
 
 
@@ -1590,9 +1598,23 @@ class ManagerProcess(SdlProcess):
         work = WorkRequest.create(data="Build widget")
         await self.output(work, self.worker1.pid())
 
+    async def work_response(self, signal):
+        """Stop the workers, and then this process."""
+        SdlLogger.info(f"Work completed by {signal.src()}")
+        await self.worker1.stop()
+        await self.worker2.stop()
+        await self.stop()
+
+    async def stopping_handler(self, signal):
+        """Stop the system. The workers have stopped by now."""
+        self.terminate()
+        self.system.stop()
+
     def _init_state_machine(self):
         """Define state machine."""
         self._event(start, SdlStartSignal, self.start_handler)
+        self._event(start, WorkResponse, self.work_response)
+        self._event(start, SdlStoppingSignal, self.stopping_handler)
         self._done()
 
 

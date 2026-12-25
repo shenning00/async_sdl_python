@@ -127,10 +127,10 @@ Processes use the **factory method pattern** for creation:
 
 ```python
 # CORRECT: Using factory method
-process = await MyProcess.create(parent_pid, config_data)
+process = await MyProcess.create(parent_pid, config_data, system=system)
 
 # INCORRECT: Direct instantiation (process won't be registered)
-process = MyProcess(parent_pid, config_data)  # Don't do this!
+process = MyProcess(parent_pid, config_data, system=system)  # Don't do this!
 ```
 
 The `create()` class method:
@@ -522,14 +522,16 @@ Example: `PingPongProcess(1.0)`, `PingPongProcess(1.1)`
 **Pattern: Class-level lazy initialization**
 
 ```python
-class MySignal(SdlSignal):
+class SdlSignal:
     _id: Optional[int] = None
 
     @classmethod
     def id(cls) -> int:
-        if cls._id is None:
-            cls._id = SdlIdGenerator.next()
-        return cls._id
+        # Look only at this class: an inherited ID belongs to the parent
+        class_id = cls.__dict__.get("_id")
+        if class_id is None:
+            class_id = cls._id = SdlIdGenerator.next()
+        return class_id
 ```
 
 **Rationale:**
@@ -543,7 +545,7 @@ class MySignal(SdlSignal):
 **Extensive use of type hints:**
 
 ```python
-def output(self, signal: SdlSignal, dst: str) -> bool:
+async def output(self, signal: SdlSignal, dst: str | SdlProcess) -> bool:
     ...
 ```
 
@@ -709,7 +711,7 @@ from pysdl.logger import SdlLogger
 # Enable logging
 SdlLogger.configure(level="DEBUG")
 SdlLogger.info("Custom message")
-SdlLogger.event("EventType", process, from_pid, to_pid)
+SdlLogger.event("EventType", process, to_pid, from_pid)
 ```
 
 ## Summary

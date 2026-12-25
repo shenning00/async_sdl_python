@@ -224,11 +224,11 @@ SdlLogger.configure(level="DEBUG")  # All categories enabled by default
 
 #### Testing
 
-Moderate logging to verify behavior:
+Signals, states, and processes, to verify behavior. These are logged at DEBUG level:
 
 ```python
 SdlLogger.configure(
-    level="INFO",
+    level="DEBUG",
     categories={"signals": True, "states": True, "processes": True}
 )
 ```
@@ -284,7 +284,7 @@ SdlLogger.configure(
 
 ```python
 SdlLogger.configure(
-    level="INFO",
+    level="DEBUG",  # Process events are logged at this level
     categories={
         "signals": False,
         "states": False,
@@ -328,8 +328,9 @@ async def main():
     SdlLogger.configure(level="INFO")
 
     # Then create processes and run system
-    await MyProcess.create(None, None)
-    await SdlSystem.run()
+    system = SdlSystem()
+    await MyProcess.create(None, system=system)
+    await system.run()
 ```
 
 ### 2. Use Environment Variables for Deployment
@@ -419,7 +420,9 @@ async def main():
     SdlLogger.configure(level="WARNING")
 
     # Create and start system
-    await MyProcess.create(None, None)
+    system = SdlSystem()
+    await MyProcess.create(None, system=system)
+    runner = asyncio.create_task(system.run())
 
     # Run for a while...
     await asyncio.sleep(1.0)
@@ -428,7 +431,7 @@ async def main():
     SdlLogger.configure(level="DEBUG", categories={"signals": True})
 
     # Continue running with verbose logging...
-    await SdlSystem.run()
+    await runner
 ```
 
 ## Troubleshooting

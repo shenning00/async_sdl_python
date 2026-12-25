@@ -59,7 +59,7 @@ This project is not on PyPI. The package named `pysdl` there is unrelated.
 
 ### Verify Installation
 
-```python
+```bash
 python3 -c "import pysdl; print('PySDL installed successfully!')"
 ```
 
@@ -615,10 +615,10 @@ class BroadcastSupervisor(SdlProcess):
 
 ```python
 # CORRECT
-process = await MyProcess.create(parent_pid)
+process = await MyProcess.create(parent_pid, system=system)
 
 # INCORRECT - process not registered!
-process = MyProcess(parent_pid)
+process = MyProcess(parent_pid, system=system)
 ```
 
 ### Problem: Timer Never Fires
@@ -638,16 +638,17 @@ process = MyProcess(parent_pid)
    await self.next_state(self.state_waiting)
    ```
 
-3. **Don't create new timer instance for stopping:**
+3. **Check that nothing else stops or restarts it:**
    ```python
-   # CORRECT - stop the same timer instance
-   self.timer = MyTimer.create()
-   self.start_timer(self.timer, delay=5)
-   # later...
-   self.stop_timer(self.timer)
+   # Timers of one class with the same appcorr replace each other
+   self.start_timer(MyTimer, delay=5)
+   self.start_timer(MyTimer, delay=60)  # Restarts the first one
 
-   # INCORRECT - different instance!
-   self.stop_timer(MyTimer.create())
+   # Give each a different appcorr to run several at once
+   for number in range(2):
+       timer = MyTimer.create()
+       timer.set_appcorr(number)
+       self.start_timer(timer, delay=5)
    ```
 
 ### Problem: AttributeError on signal.src()
