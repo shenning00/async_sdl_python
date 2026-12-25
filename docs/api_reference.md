@@ -71,7 +71,7 @@ The central system class managing the event loop, process registry, and signal r
 ```python
 class SdlSystem:
     proc_map: Dict[str, SdlProcess]       # Process registry
-    timer_map: Dict[str, List[SdlTimer]]  # Active timers
+    timer_map: Dict[str, List[SdlTimer]]  # Active timers (read-only copy)
     registry: SdlRegistry                 # Names of this system's processes
     on_error: Callable | None             # Called when a handler raises
     _queue: asyncio.Queue[SdlSignal] | None  # Lazily initialized signal queue
