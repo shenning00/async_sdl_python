@@ -103,7 +103,7 @@ class TestTimers:
     async def test_relative_delay_is_respected(
         self, system: SdlSystem, worker: Worker
     ) -> None:
-        with patch("pysdl.process.time", return_value=1000.0):
+        with patch("pysdl.process.monotonic", return_value=1000.0):
             worker.start_timer(Tick.create(), delay=0.25)
 
         await system._expire(1_000_249)
@@ -313,13 +313,6 @@ class TestLogOutput:
     ) -> None:
         assert system.register(worker) is False
         assert f"Process {worker.pid()} already registered" in caplog.text
-
-    async def test_saved_signal_failure_is_reported(
-        self, system: SdlSystem, worker: Worker, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        await worker.save_signal(Message.create())  # never sent: no destination
-        await worker.next_state(SdlState("next"))
-        assert "Failed to send saved signal" in caplog.text
 
     async def test_queue_failures_are_reported(
         self, system: SdlSystem, worker: Worker, caplog: pytest.LogCaptureFixture

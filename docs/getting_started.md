@@ -49,11 +49,13 @@ pip install -e .
 export PYTHONPATH=/path/to/async_sdl_python:$PYTHONPATH
 ```
 
-### Option 2: Using pip (when published)
+### Option 2: Using pip
 
 ```bash
-pip install pysdl
+pip install git+https://github.com/shenning00/async_sdl_python.git
 ```
+
+This project is not on PyPI. The package named `pysdl` there is unrelated.
 
 ### Verify Installation
 

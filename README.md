@@ -27,10 +27,12 @@ PySDL provides a clean, type-safe framework for building applications based on t
 
 ### Installation
 
-**Using pip** (when published to PyPI):
+**Using pip**:
 ```bash
-pip install pysdl
+pip install git+https://github.com/shenning00/async_sdl_python.git
 ```
+
+> **Note:** This project is not on PyPI. The package named `pysdl` there is unrelated.
 
 **From source**:
 ```bash

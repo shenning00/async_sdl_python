@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+from collections import deque
 from collections.abc import Callable
-from time import time
+from time import monotonic, time
 from typing import TYPE_CHECKING
 
 from .exceptions import (
@@ -44,6 +45,29 @@ _MAX_SLEEP = 1.0
 _MIN_SLEEP = 0.001
 
 
+class _SignalQueue(asyncio.Queue["SdlSignal"]):
+    """A queue that can also be added to at the front.
+
+    Uses the same extension points as asyncio.PriorityQueue.
+    """
+
+    _queue: deque[SdlSignal]
+    _at_front = False
+
+    def _put(self, item: SdlSignal) -> None:
+        if self._at_front:
+            self._queue.appendleft(item)
+        else:
+            self._queue.append(item)
+
+    def put_front(self, item: SdlSignal) -> None:
+        self._at_front = True
+        try:
+            self.put_nowait(item)
+        finally:
+            self._at_front = False
+
+
 class SdlSystem:
     """Instance-based SDL system.
 
@@ -55,8 +79,9 @@ class SdlSystem:
         on_error: Called when a signal handler raises an exception.
         _timers: Active timers.
         _queued_timers: Expired timers not yet handled.
-        _next_due: No active timer expires before this time, in milliseconds since
-            the epoch. None if there are no active timers.
+        _next_due: No active timer expires before this time, in milliseconds. There
+            is one time for timers on the wall clock (True) and one for those on the
+            monotonic clock (False), or none if there are no such timers.
         _queue: Asyncio queue for signal delivery (created lazily).
         _stop: Flag to stop the event loop.
         _wakeup: Set to end the sleep of an idle system. None if not running.
@@ -77,8 +102,8 @@ class SdlSystem:
         self.proc_map: dict[str, SdlProcess] = {}
         self._timers: _TimerMap = {}
         self._queued_timers: _TimerMap = {}
-        self._next_due: float | None = None
-        self._queue: asyncio.Queue[SdlSignal] | None = None
+        self._next_due: dict[bool, int] = {}
+        self._queue: _SignalQueue | None = None
         self._stop: bool = False
         self._wakeup: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -92,7 +117,7 @@ class SdlSystem:
         """
         return {pid: list(timers.values()) for pid, timers in self._timers.items()}
 
-    def _get_queue(self) -> asyncio.Queue[SdlSignal]:
+    def _get_queue(self) -> _SignalQueue:
         """Get or create the asyncio.Queue lazily for this system instance.
 
         This is needed because asyncio.Queue must be created within
@@ -102,7 +127,7 @@ class SdlSystem:
             The queue for this system instance.
         """
         if self._queue is None:
-            self._queue = asyncio.Queue()
+            self._queue = _SignalQueue()
         return self._queue
 
     def register(self, process: SdlProcess | None) -> bool:
@@ -135,15 +160,15 @@ class SdlSystem:
     def unregister(self, process: SdlProcess | None) -> bool:
         """Unregister a process from this system instance.
 
-        Removes the process from proc_map and stops all its timers. Note: This does not send error signals for pending signals
-        in the process's inbox, as those signals are in the system queue, not
-        process-specific queues.
+        Removes the process from proc_map and stops all its timers. Signals that
+        are still queued for it are dropped when their turn comes, without an error
+        signal to the sender.
 
         Args:
             process: The process to unregister
 
         Returns:
-            True if unregistered successfully, False if process is None
+            True if unregistered, False if another process has taken its place
 
         Raises:
             ValidationError: If process is invalid
@@ -154,6 +179,11 @@ class SdlSystem:
         pid = process.pid()
         if not pid:
             raise ValidationError("pid", "Process has invalid PID")
+
+        # A singleton that was created again has the same PID
+        if self.proc_map.get(pid, process) is not process:
+            SdlLogger.warning(f"Process {pid} has already been replaced")
+            return False
 
         # remove from proc_map
         if pid in self.proc_map:
@@ -192,6 +222,18 @@ class SdlSystem:
         except Exception as e:
             SdlLogger.warning(f"Failed to enqueue signal {signal}: {e}")
             raise QueueError(f"Failed to enqueue signal: {e}") from e
+
+    def _requeue(self, process: SdlProcess, signals: list[SdlSignal]) -> None:
+        """Put signals that a process saved back at the front of the queue.
+
+        They arrived before everything that is waiting, so they go first, in the
+        order given.
+        """
+        queue = self._get_queue()
+        for signal in reversed(signals):
+            signal._receiver = process
+            queue.put_front(signal)
+        self._wake()
 
     def lookup_proc_map(self, dst: str) -> SdlProcess | None:
         """Lookup a process by PID in this system instance.
@@ -301,8 +343,9 @@ class SdlSystem:
         self._timers.setdefault(pid, {})[key] = timer
         timer._active_as = (pid, key)
 
-        if self._next_due is None or timer._duration < self._next_due:
-            self._next_due = timer._duration
+        next_due = self._next_due.get(timer._wall_clock)
+        if next_due is None or timer._duration < next_due:
+            self._next_due[timer._wall_clock] = timer._duration
             self._wake()
 
     def stop_timer(self, timer: SdlTimer | None) -> bool:
@@ -394,9 +437,15 @@ class SdlSystem:
             if self._queued_timers.get(pid, {}).get(key) is signal:
                 self._remove_timer(self._queued_timers, pid, key)
 
+        receiver, signal._receiver = signal._receiver, None
         process = self.lookup_proc_map(signal.dst())  # type: ignore
         if process is None:
             SdlLogger.warning(f"Signal destination process not found: {signal.dst()}")
+            return
+        if receiver is not None and receiver is not process:
+            SdlLogger.warning(
+                f"Signal {signal.name()} was for a stopped process: {signal.dst()}"
+            )
             return
 
         signal_handler = process._lookup_transition(signal)
@@ -468,7 +517,7 @@ class SdlSystem:
 
                 # Check for timer expiries
                 try:
-                    await self._expire(int(round(time() * 1000)))  # current time in ms
+                    await self._expire(round(monotonic() * 1000), round(time() * 1000))
                 except Exception as e:
                     SdlLogger.warning(f"Error processing timer expiration: {e}")
 
@@ -502,9 +551,9 @@ class SdlSystem:
             return
 
         seconds = _MAX_SLEEP
-        if self._next_due is not None:
-            until_due = self._next_due / 1000 - time()
-            seconds = min(max(until_due, _MIN_SLEEP), _MAX_SLEEP)
+        for wall_clock, due in self._next_due.items():
+            until_due = due / 1000 - (time() if wall_clock else monotonic())
+            seconds = min(seconds, max(until_due, _MIN_SLEEP))
 
         alarm = loop.call_later(seconds, wakeup.set)
         try:
@@ -527,19 +576,22 @@ class SdlSystem:
         if loop is not None:
             loop.call_soon_threadsafe(self._wake)
 
-    async def _expire(self, msec: int) -> None:
+    async def _expire(self, msec: int, wall_msec: int | None = None) -> None:
         """Process timer expirations for this system instance.
 
         Delivers expired timer signals, and removes the timers. Does nothing until
         the earliest timer is due.
 
         Args:
-            msec: Current time in milliseconds
+            msec: Current time on the monotonic clock, in milliseconds
+            wall_msec: Current time since the epoch, in milliseconds. The same as
+                msec if left out
 
         Raises:
             TimerError: If timer processing fails critically
         """
-        if self._next_due is None or msec < self._next_due:
+        now = {False: msec, True: msec if wall_msec is None else wall_msec}
+        if all(now[clock] < due for clock, due in self._next_due.items()):
             return
 
         expired: list[tuple[str, SdlTimer]] = []
@@ -547,7 +599,7 @@ class SdlSystem:
         for pid, timers in self._timers.items():
             for timer in timers.values():
                 try:
-                    timer._expire(msec)
+                    timer._expire(now[timer._wall_clock])
                     if timer._expired():
                         expired.append((pid, timer))
                 except Exception as e:
@@ -572,11 +624,14 @@ class SdlSystem:
             except Exception as e:
                 SdlLogger.warning(f"Failed to deliver expired timer {timer}: {e}")
 
-        self._next_due = min(
-            (
+        # One pass for each clock is faster than sorting timers by clock in a loop
+        self._next_due = {}
+        for clock in (False, True):
+            dues = [
                 timer._duration
                 for timers in self._timers.values()
                 for timer in timers.values()
-            ),
-            default=None,
-        )
+                if timer._wall_clock is clock
+            ]
+            if dues:
+                self._next_due[clock] = min(dues)

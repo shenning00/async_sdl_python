@@ -348,49 +348,19 @@ class TestSdlProcess:
     async def test_process_next_state_with_saved_signals(self, sdl_system) -> None:
         """Test that saved signals are sent during state transition."""
         process = await self.TestProcess.create(None, system=sdl_system)
-        receiver = await self.TestProcess.create(None, system=sdl_system)
+        while not sdl_system._get_queue().empty():
+            await sdl_system._get_next_signal()
 
         # Save a signal
         signal = SdlSignal.create()
-        signal.set_dst(receiver.pid())
+        signal.set_dst(process.pid())
         await process.save_signal(signal)
 
         # Transition to new state should send saved signals
         new_state = SdlState("new_state")
         await process.next_state(new_state)
 
-        # Verify signal was sent (check queue is not empty)
-        assert not sdl_system._get_queue().empty()
-
-    @pytest.mark.asyncio
-    async def test_process_next_state_with_saved_signals_exception(
-        self, sdl_system
-    ) -> None:
-        """Test exception handling when sending saved signals fails."""
-        process = await self.TestProcess.create(None, system=sdl_system)
-
-        # Create a signal with invalid destination that will cause exception
-        signal = SdlSignal.create()
-        signal.set_dst("NonExistentProcess(99.99)")
-        await process.save_signal(signal)
-
-        # Mock system.output to raise an exception
-        original_output = sdl_system.output
-
-        async def mock_output(sig):
-            raise RuntimeError("Simulated output failure")
-
-        sdl_system.output = mock_output  # type: ignore
-
-        # Transition should handle exception gracefully
-        new_state = SdlState("new_state")
-        await process.next_state(new_state)
-
-        # Restore original
-        sdl_system.output = original_output
-
-        # Should have transitioned despite error
-        assert process.current_state() == new_state
+        assert await sdl_system._get_next_signal() is signal
 
     @pytest.mark.asyncio
     async def test_process_output_invalid_dst_empty(self, sdl_system) -> None:

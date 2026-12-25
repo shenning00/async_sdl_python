@@ -36,8 +36,15 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - Signals without a source are no longer dropped when debug logging is enabled
 - Timers with different `appcorr` values are ordered correctly
 - States with the same name are now equal
+- `stop()` stops a process that has a catch-all `SdlStarSignal` handler but none for
+  `SdlStoppingSignal`
+- A singleton that is stopped and created again no longer receives signals queued for
+  the old instance, and the old instance can no longer stop it
+- Saved signals are handled before signals that arrived after them
+- Changing the system clock no longer affects timers started with a delay
 
 ### Removed
+- The workflow that published to PyPI
 - `start_timer(timer, msec)` and `start_timer_abs()`; use `delay=` and `at=`
 - `SdlProcess.stop_process()`; use `terminate()`
 - `SdlSystem.startTimer()` and `stopTimer()`; use `start_timer()` and `stop_timer()`

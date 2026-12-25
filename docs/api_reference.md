@@ -385,7 +385,7 @@ Transition to a new state.
 **Side Effects:**
 - Updates current state
 - Logs state transition
-- Re-delivers saved signals
+- Re-delivers saved signals, in the order they were saved, before any signal that is still waiting
 
 **Example:**
 ```python
@@ -443,7 +443,7 @@ Start a timer, restarting it if it is already running. Give exactly one of `dela
 
 **Parameters:**
 - `timer`: Timer instance, or a timer class to create one from
-- `delay`: Time from now, in seconds (`float`) or as a `timedelta`
+- `delay`: Time from now, in seconds (`float`) or as a `timedelta`. Not affected by changes to the system clock
 - `at`: `datetime` at which the timer should expire. Without a timezone, it is in local time. A past time expires at once
 
 **Returns:**
@@ -504,7 +504,8 @@ Initiate process shutdown.
 **Side Effects:**
 - Sends `SdlStoppingSignal` to self
 - If the process has no `SdlStoppingSignal` handler in any state, it is stopped when the signal is processed
-- Otherwise, the handler must call `terminate()`. A catch-all `SdlStarSignal` handler also receives this signal
+- Otherwise, the handler must call `terminate()`
+- A catch-all `SdlStarSignal` handler does not count, and does not receive this signal unless another state handles `SdlStoppingSignal` by name
 
 **Example:**
 ```python

@@ -217,7 +217,7 @@ async def start_StartSignal(self, signal):
 **Key points:**
 
 - State transitions are logged automatically
-- Saved signals are re-delivered in the new state
+- Saved signals are re-delivered in the new state, before signals that arrived later
 - Only one state is active at a time
 - State transitions are immediate (not queued)
 
@@ -296,7 +296,7 @@ Every `SdlSignal` contains:
 
 The system uses a single central queue with `asyncio.Queue` (async-native):
 
-- **FIFO ordering**: Signals processed in order received
+- **FIFO ordering**: Signals processed in order received. Saved signals go back to the front
 - **Async-native**: Integrates seamlessly with asyncio event loop
 - **Lazy initialization**: Queue created in `_get_queue()` to ensure proper event loop context
 - **Non-blocking**: Uses `await queue.get()` for async signal retrieval
@@ -311,7 +311,7 @@ The system uses a single central queue with `asyncio.Queue` (async-native):
 
 **Not guaranteed:**
 
-- Delivery if destination process stops before signal is processed
+- Delivery if destination process stops before signal is processed, even if a singleton with the same PID replaces it
 - Delivery if destination doesn't have a handler (signal dropped with warning)
 
 ## Timer System
@@ -368,6 +368,7 @@ Active timers can be inspected with `timer_map: Dict[str, List[SdlTimer]]`:
 ### Timer Precision
 
 - **Resolution**: Milliseconds
+- **Clock**: `delay` uses the monotonic clock, so changes to the system clock do not affect it. `at` uses the system clock. The monotonic clock may pause while the computer is asleep
 - **Accuracy**: Depends on event loop iteration frequency
 - **Drift**: Minimal for short timers, can accumulate for long-running systems
 - **Expiry check**: Performed when the earliest timer is due

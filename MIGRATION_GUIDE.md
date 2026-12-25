@@ -85,7 +85,8 @@ Delays are now in **seconds**, and must be passed by keyword.
 - **Handlers must use `async def`.** Others are rejected when registered.
 - **`output()` sends a copy.** The original signal's `src()` and `dst()` are left unchanged.
 - **Handlers no longer match subclasses of their signal.** Register each signal class, or use `SdlStarSignal`.
-- **`stop()` stops a process that has no `SdlStoppingSignal` handler.** Before, it had no effect.
+- **`stop()` stops a process that has no `SdlStoppingSignal` handler.** Before, it had no effect. A catch-all `SdlStarSignal` handler does not count, so if yours cleans up when the process stops, handle `SdlStoppingSignal` by name.
+- **Saved signals are handled before waiting ones.** Before, they went to the back of the queue.
 - **States with the same name are equal.**
 - **Signals and timers take `data`, not `_data`,** as a keyword argument.
 
