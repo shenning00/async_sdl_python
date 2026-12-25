@@ -396,7 +396,7 @@ async def process_signal(
     Raises:
         ValueError: If signal is invalid or timeout is negative.
         TimeoutError: If processing exceeds the specified timeout.
-        SdlStateError: If process is not in a valid state for this signal.
+        ValidationError: If the signal has no destination.
 
     Example:
         >>> signal = MySignal.create()

@@ -4,7 +4,6 @@ process.py
 
 from __future__ import annotations
 
-import copy
 import inspect
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
@@ -49,6 +48,9 @@ class SdlProcess:
     # Class variables (shared across all instances of this process type)
     _id: int | None = None
     _instance_count: int = 0
+
+    # The class's @on transitions, once they have been collected
+    _transitions: tuple[tuple[SdlState, type[SdlSignal], str], ...] | None = None
 
     # True once the process is unregistered from its system
     _terminated: bool = False
@@ -255,7 +257,7 @@ class SdlProcess:
         if not dst or not isinstance(dst, str):
             raise ValidationError("dst", f"Invalid destination PID: {dst}")
 
-        outgoing = copy.copy(signal)
+        outgoing = signal._copy()
         outgoing.set_dst(dst)
         outgoing.set_src(self.pid())
         return await self._system.output(outgoing)
@@ -410,14 +412,23 @@ class SdlProcess:
     @classmethod
     def _decorated_transitions(
         cls,
-    ) -> list[tuple[SdlState, type[SdlSignal], str]]:
-        """Collect @on transitions, parent classes first so subclasses win."""
-        return [
-            (state, signal, name)
-            for klass in reversed(cls.__mro__)
-            for name, attr in vars(klass).items()
-            for state, signal in getattr(attr, TRANSITIONS_ATTR, ())
-        ]
+    ) -> tuple[tuple[SdlState, type[SdlSignal], str], ...]:
+        """Collect @on transitions, parent classes first so subclasses win.
+
+        They are collected once per class, when its first process is created.
+        """
+        # Look only at this class: inherited transitions belong to the parent.
+        found: tuple[tuple[SdlState, type[SdlSignal], str], ...] | None
+        found = cls.__dict__.get("_transitions")
+        if found is None:
+            found = tuple(
+                (state, signal, name)
+                for klass in reversed(cls.__mro__)
+                for name, attr in vars(klass).items()
+                for state, signal in getattr(attr, TRANSITIONS_ATTR, ())
+            )
+            cls._transitions = found
+        return found
 
     def _register_decorated_handlers(self) -> None:
         for state, signal, name in self._decorated_transitions():

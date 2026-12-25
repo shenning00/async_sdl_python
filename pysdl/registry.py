@@ -34,6 +34,13 @@ class SdlRegistry:
 
     def __init__(self) -> None:
         self._registry: dict[str, Any] = {}
+        # The names of each value, so that a process's names are found quickly
+        self._names: dict[str | int, set[str]] = {}
+
+    @staticmethod
+    def _value_key(value: Any) -> str | int:
+        """Identify a value: strings by content, and anything else by identity."""
+        return value if isinstance(value, str) else id(value)
 
     def add(self, key: str, value: Any) -> None:
         """Add a value under a name, replacing any existing one.
@@ -42,7 +49,9 @@ class SdlRegistry:
             key: The name to register.
             value: The value to associate with the name (typically a PID).
         """
+        self.remove(key)
         self._registry[key] = value
+        self._names.setdefault(self._value_key(value), set()).add(key)
 
     def get(self, key: str) -> Any | None:
         """Look up a name.
@@ -66,16 +75,15 @@ class SdlRegistry:
         """
         if key not in self._registry:
             return False
-        del self._registry[key]
+        value_key = self._value_key(self._registry.pop(key))
+        names = self._names[value_key]
+        names.remove(key)
+        if not names:
+            del self._names[value_key]
         return True
 
     def _remove_process(self, process: SdlProcess) -> None:
         """Remove every name for a process, whether by its PID or the process."""
-        pid = process.pid()
-        names = [
-            name
-            for name, value in self._registry.items()
-            if value is process or (isinstance(value, str) and value == pid)
-        ]
-        for name in names:
-            del self._registry[name]
+        for value in (process.pid(), process):
+            for name in self._names.pop(self._value_key(value), ()):
+                del self._registry[name]

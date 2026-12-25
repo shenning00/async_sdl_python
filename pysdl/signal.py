@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from pysdl.id_generator import SdlIdGenerator
@@ -10,6 +11,17 @@ if TYPE_CHECKING:
     from pysdl.process import SdlProcess
 
 T = TypeVar("T", bound="SdlSignal")
+
+# Methods with which a class can change how copy.copy() works
+_COPY_HOOKS = (
+    "__copy__",
+    "__reduce__",
+    "__reduce_ex__",
+    "__getstate__",
+    "__setstate__",
+    "__getnewargs__",
+    "__getnewargs_ex__",
+)
 
 
 class SdlSignal:
@@ -31,6 +43,9 @@ class SdlSignal:
 
     # Class variable (shared across all instances of this signal type)
     _id: int | None = None
+
+    # True if copying __dict__ copies the whole signal, None if not checked yet
+    _is_plain: bool | None = None
 
     # The process this was queued for. A PID alone is not enough, because a
     # singleton that is stopped and created again keeps its PID
@@ -90,6 +105,28 @@ class SdlSignal:
         self._src: str | None = None
         self._dst: str | None = None
         self._data: Any | None = data
+
+    def _copy(self: T) -> T:
+        """Make a shallow copy, like copy.copy() but faster for most signals."""
+        cls = type(self)
+        # Look only at this class: a subclass may add slots or its own __copy__.
+        is_plain = cls.__dict__.get("_is_plain")
+        if is_plain is None:
+            is_plain = cls._is_plain = cls._check_plain()
+        if not is_plain:
+            return copy.copy(self)
+        new = cls.__new__(cls)
+        new.__dict__.update(self.__dict__)
+        return new
+
+    @classmethod
+    def _check_plain(cls) -> bool:
+        """Check that instances keep everything in __dict__ and copy as usual."""
+        # Slots, and built-in base classes such as dict, make instances larger
+        return cls.__basicsize__ == SdlSignal.__basicsize__ and all(
+            getattr(cls, hook, None) is getattr(object, hook, None)
+            for hook in _COPY_HOOKS
+        )
 
     @property
     def data(self) -> Any | None:

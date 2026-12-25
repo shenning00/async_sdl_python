@@ -674,7 +674,7 @@ class ServerProcess(SdlProcess):
         }
 
         # Simulate processing with timer
-        processing_time = random.uniform(1, 3)  # Seconds
+        processing_time = random.uniform(0.5, 1.5)  # Seconds
         self.start_timer(self.ProcessingTimer.create(), delay=processing_time)
         await self.next_state(self.state_processing)
 
@@ -699,6 +699,8 @@ class ServerProcess(SdlProcess):
     def _init_state_machine(self):
         self._event(start, SdlStartSignal, self.start_handler)
         self._event(self.state_idle, RequestSignal, self.idle_request)
+        # Keep requests that arrive while busy until the server is idle again
+        self._event(self.state_processing, RequestSignal, self.save_signal)
         self._event(self.state_processing, self.ProcessingTimer, self.processing_timer)
         self._done()
 
@@ -725,7 +727,7 @@ class ClientProcess(SdlProcess):
         await self.output(request, self.server_pid)
 
         # Start timeout timer
-        self.start_timer(self.TimeoutTimer.create(), delay=5)
+        self.timeout_timer = self.start_timer(self.TimeoutTimer, delay=5)
         await self.next_state(self.state_waiting)
 
     async def waiting_response(self, signal):
@@ -736,7 +738,7 @@ class ClientProcess(SdlProcess):
 
         if request_id == self.request_id:
             SdlLogger.info(f"📱 Client: Received response: {result}")
-            # Stop timeout timer (would need to save timer reference)
+            self.stop_timer(self.timeout_timer)
         else:
             SdlLogger.warning(f"📱 Client: Wrong request ID: {request_id}")
 
@@ -780,7 +782,8 @@ if __name__ == "__main__":
 ### What It Demonstrates
 
 - **Request correlation**: Matching responses to requests via ID
-- **Timeout handling**: Client-side timeout for requests
+- **Timeout handling**: Client-side timeout for requests, stopped when the response arrives
+- **Saved signals**: Requests that arrive while the server is busy are handled later
 - **Simulated processing**: Random processing times
 - **Multiple concurrent requests**: Several clients
 

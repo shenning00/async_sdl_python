@@ -127,10 +127,10 @@ Processes use the **factory method pattern** for creation:
 
 ```python
 # CORRECT: Using factory method
-process = await MyProcess.create(parent_pid, config_data)
+process = await MyProcess.create(parent_pid, config_data, system=system)
 
 # INCORRECT: Direct instantiation (process won't be registered)
-process = MyProcess(parent_pid, config_data)  # Don't do this!
+process = MyProcess(parent_pid, config_data, system=system)  # Don't do this!
 ```
 
 The `create()` class method:
@@ -410,14 +410,16 @@ async def run():
             await handler(signal)
 
         # 3. Deliver expired timers, if the earliest one is due
-        await expire(current_time_ms())
+        if is_timer_due(current_time_ms()):
+            await expire(current_time_ms())
 
         # 4. Check for system stop
         if _stop:
             return True
 
-        # 5. Yield to other tasks
-        await asyncio.sleep(0)
+        # 5. Yield to other tasks, if it has been a millisecond
+        if time_since_last_yield() >= 0.001:
+            await asyncio.sleep(0)
 ```
 
 ### Loop Phases
@@ -428,7 +430,7 @@ Each iteration consists of:
 2. **Signal Processing**: Dequeue and handle one signal
 3. **Timer Expiry**: Deliver expired timers
 4. **Stop Check**: Check for system shutdown
-5. **Yield**: Allow other asyncio tasks to run
+5. **Yield**: Allow other asyncio tasks to run, about once per millisecond while there are signals to handle. Yielding after every signal would take about as long as handling them
 
 An idle system wakes up at least once a second, so that it notices changes to the system clock.
 
@@ -520,14 +522,16 @@ Example: `PingPongProcess(1.0)`, `PingPongProcess(1.1)`
 **Pattern: Class-level lazy initialization**
 
 ```python
-class MySignal(SdlSignal):
+class SdlSignal:
     _id: Optional[int] = None
 
     @classmethod
     def id(cls) -> int:
-        if cls._id is None:
-            cls._id = SdlIdGenerator.next()
-        return cls._id
+        # Look only at this class: an inherited ID belongs to the parent
+        class_id = cls.__dict__.get("_id")
+        if class_id is None:
+            class_id = cls._id = SdlIdGenerator.next()
+        return class_id
 ```
 
 **Rationale:**
@@ -541,7 +545,7 @@ class MySignal(SdlSignal):
 **Extensive use of type hints:**
 
 ```python
-def output(self, signal: SdlSignal, dst: str) -> bool:
+async def output(self, signal: SdlSignal, dst: str | SdlProcess) -> bool:
     ...
 ```
 
@@ -707,7 +711,7 @@ from pysdl.logger import SdlLogger
 # Enable logging
 SdlLogger.configure(level="DEBUG")
 SdlLogger.info("Custom message")
-SdlLogger.event("EventType", process, from_pid, to_pid)
+SdlLogger.event("EventType", process, to_pid, from_pid)
 ```
 
 ## Summary

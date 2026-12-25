@@ -218,29 +218,24 @@ class SdlStateMachine:
         if event is None:
             raise ValidationError("event", "Cannot find handler for None event")
 
+        # Hashing a state is slow, so look each one up only once
         # Priority 1: Exact match (state, event)
-        if state in self._handlers:
-            states = self._handlers[state]
-            if event in states:
-                return states[event]
+        handlers = self._handlers.get(state)
+        if handlers is not None and event in handlers:
+            return handlers[event]
 
         # Priority 2: Star state (star, event) - specific signal, any state
-        if star in self._handlers:
-            star_handlers = self._handlers[star]
-            if event in star_handlers:
-                return star_handlers[event]
+        star_handlers = self._handlers.get(star)
+        if star_handlers is not None and event in star_handlers:
+            return star_handlers[event]
 
         # Priority 3: Star signal (state, SdlStarSignal) - any signal, specific state
         star_id = SdlStarSignal.id()
-        if state in self._handlers:
-            states = self._handlers[state]
-            if star_id in states:
-                return states[star_id]
+        if handlers is not None and star_id in handlers:
+            return handlers[star_id]
 
         # Priority 4: Double star (star, SdlStarSignal) - catch-all
-        if star in self._handlers:
-            star_handlers = self._handlers[star]
-            if star_id in star_handlers:
-                return star_handlers[star_id]
+        if star_handlers is not None:
+            return star_handlers.get(star_id)
 
         return None
