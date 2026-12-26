@@ -32,6 +32,8 @@ See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for upgrade instructions.
 - `SdlSystem(on_trace=...)`, called with an `SdlTrace` for each signal, change of state,
   and process that starts or stops
 - `@on(state, signal)` decorator, which makes `_init_state_machine()` optional
+- `benchmarks/bench.py`, which measures messaging, timers, process lifecycle, latency,
+  memory, and the cost of logging and tracing
 - `SdlProcess.output()` accepts a process as well as a PID
 - `SdlProcess.system`, the system a process belongs to
 - Type checkers use PySDL's type hints (`py.typed`)

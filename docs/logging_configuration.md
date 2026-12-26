@@ -200,17 +200,23 @@ Logging has a performance cost, especially at DEBUG level with all categories en
 
 ### Benchmark Results
 
-Based on our benchmarks with 1000 signal deliveries and state transitions:
+Signals, changes of state, and process events are all logged at DEBUG level. Any
+higher level therefore costs the same: next to nothing. At DEBUG level, each category
+that is enabled adds the cost of formatting and writing its messages.
 
-| Configuration | Relative Performance | Notes |
+Measured with `benchmarks/bench.py logging` on Python 3.13 and an Apple M4, with the
+output discarded. Writing to a terminal or a file takes longer.
+
+| Configuration | Two processes exchanging signals | Process that changes state on every signal |
 |---------------|---------------------|-------|
-| All logging enabled (DEBUG) | Baseline | Full diagnostic output |
-| INFO level | 15-20% faster | Filters out DEBUG messages |
-| WARNING level | 40-50% faster | Minimal logging |
-| Signals disabled | 20-30% faster | No signal logging overhead |
-| States disabled | 20-30% faster | No state logging overhead |
-| All categories disabled | 50-60% faster | Only explicit info/warning calls |
-| CRITICAL level | 60-70% faster | Logging effectively disabled |
+| Not configured, or INFO, WARNING, or CRITICAL level | 2.3 µs per signal | 2.7 µs per signal |
+| DEBUG, signals and states disabled | 2.4 µs | 2.8 µs |
+| DEBUG, signals disabled | 2.4 µs | 9.0 µs |
+| DEBUG, states disabled | 8.8 µs | 9.3 µs |
+| DEBUG, all categories | 8.8 µs | 14.7 µs |
+
+A logged message costs about 6 µs, which is more than twice the cost of handling the
+signal itself.
 
 ### Recommended Configurations by Environment
 

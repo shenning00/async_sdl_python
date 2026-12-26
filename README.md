@@ -204,6 +204,10 @@ pytest
 # Run with coverage
 pytest --cov=pysdl --cov-report=html
 
+# Run the benchmarks, or only some sections of them
+PYTHONPATH=. python benchmarks/bench.py
+PYTHONPATH=. python benchmarks/bench.py messaging timers
+
 # Run type checking
 mypy pysdl/
 
@@ -260,7 +264,7 @@ Future enhancements under consideration:
 - [x] Instance-based system design (multiple independent systems) - **Completed in v1.0.0**
 - [ ] Enhanced debugging and introspection tools
 - [x] State machine visualization, with `pysdl.state_diagram()`
-- [ ] Performance benchmarking suite
+- [x] Performance benchmarking suite, in `benchmarks/bench.py`
 - [ ] Additional example applications
 - [ ] Integration with popular async frameworks
 

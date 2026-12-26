@@ -161,6 +161,11 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
     "SIM117",  # Use single with statement (nested mocks are clearer)
     "PT012",   # pytest.raises() with multiple statements (sometimes clearer)
 ]
+# Ignore certain rules in the benchmarks
+"benchmarks/**/*.py" = [
+    "T201",    # print() found (reports the results)
+    "SLF001",  # Private member access (measures internal steps)
+]
 # Ignore certain rules in main.py (example/demo file)
 "main.py" = [
     "T201",    # print() found (acceptable in demo/example)
