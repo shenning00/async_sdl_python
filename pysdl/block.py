@@ -108,7 +108,12 @@ class SdlBlock(SdlProcess):
     def _terminate_members(self) -> None:
         """Terminate all members, newest first."""
         while self._members:
-            self._terminate_member(next(reversed(self._members.values())))
+            # Looking for the last entry with reversed() passes over every slot that
+            # was deleted before, which takes long in a large block. popitem() gives
+            # those slots up. The member goes back in, to be removed as usual
+            pid, member = self._members.popitem()
+            self._members[pid] = member
+            self._terminate_member(member)
 
     def _terminate_member(self, member: SdlProcess) -> None:
         try:
